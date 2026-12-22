@@ -13,7 +13,7 @@ After a successful connection, an **Auth Inspector** section appears in the side
 | **Auth method** | Badge showing the active method (SSO (PKCE) / Bearer Token / OAuth CC / Custom Header / None) |
 | **Headers sent** | The exact HTTP headers sent to the MCP server. Bearer / SSO access tokens are partially masked; click **show** to reveal the full value or **copy** to copy it |
 | **Access token claims** | If the token is a JWT, decoded claims are shown: `exp` (expiry with time remaining — yellow if < 10 min, red if expired), `iss`, `sub`, `scope`, `aud` |
-| **OAuth metadata** | For SSO and OAuth CC: the discovered or configured `issuer`, authorization endpoint, token endpoint, client ID, how the client was registered (CIMD / DCR / manual), and which of CIMD and DCR the authorization server supports |
+| **OAuth metadata** | For SSO and OAuth CC: the discovered or configured `issuer`, authorization endpoint, token endpoint, client ID, how the client was registered (CIMD / CIMD with an entered URL / DCR / manual), the `resource` sent, and which of CIMD and DCR the authorization server supports |
 | **Access token validity** | For OAuth CC: the token lifetime reported by the authorization server (`expires_in`) |
 
 > **Note:** "Access token" is used throughout Auth Inspector to distinguish OAuth credentials from the AI input tokens counted in the Token Summary card.
@@ -60,6 +60,7 @@ Connect clicked
       1. CIMD, if the server advertises client_id_metadata_document_supported
       2. otherwise Dynamic Client Registration (RFC 7591)
   → Generate PKCE code_verifier / code_challenge
+  → Add the resource parameter (RFC 8707), if the server publishes resource metadata
   → Open browser popup → user logs in → redirect to localhost/oauth/callback
   → Exchange code for token
   → Connect to MCP with Bearer token
@@ -85,11 +86,17 @@ With CIMD the client ID is an HTTPS URL, and the authorization server fetches th
 | **CIMD only** | Fails with the reason if CIMD can't be used |
 | **DCR only** | Skips CIMD |
 
-A value in **Client ID** takes precedence over this setting. Entering an HTTPS metadata document URL there uses it as is, without checking it first.
+A value in **Client ID** takes precedence over this setting. Entering an HTTPS metadata document URL there uses it as is, without checking it first; Auth Inspector shows it as *CIMD (entered URL)*, and notes it when the server does not advertise CIMD.
+
+Before using its own document, MCP Tester fetches it and checks what an authorization server would reject: HTTP 200 without redirects, at most 5 KB, a `client_id` matching its URL, and the redirect URI listed. A document without `client_name` is still used, with a note in Auth Inspector.
 
 An authorization server can advertise CIMD and still refuse a client ID, for example one outside the domains it trusts. It reports that on its own page, in the login popup. When the server also supports DCR, the login overlay and the error message offer **Retry with DCR**, and Auth Inspector records the retry.
 
 **Other local ports and hosts:** the redirect URI has to be listed in the document, and the published one covers only `localhost:8080` and `127.0.0.1:8080`. For anything else, publish your own copy with your `client_id` URL and `redirect_uris`, and set `MCP_TESTER_CIMD_URL` to its URL. Behind a reverse proxy, the self-served document needs the proxy to pass the original `Host` header and set `X-Forwarded-Proto: https`.
+
+#### Resource indicator (RFC 8707)
+
+When the MCP server publishes Protected Resource Metadata (RFC 9728), MCP Tester sends the `resource` parameter in the authorization and token requests, as the MCP authorization spec (2025-06-18 and later) requires. Its value is the `resource` from that metadata when it covers the MCP server URL, otherwise the MCP server URL itself (lowercase scheme and host, no trailing slash). It is not sent when the server was found only through `/.well-known/oauth-authorization-server` or configured by hand, since some older authorization servers reject it. To leave it out anyway, untick **Send `resource` parameter** in Advanced Settings.
 
 ### Custom Header
 Adds a single arbitrary header (e.g. `X-API-Key: abc123`) to MCP requests.

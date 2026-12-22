@@ -757,6 +757,29 @@ async def _assert_safe_url(url: str) -> None:
             raise ValueError(f"URL host {host!r} resolves to a private/reserved address: {ip}")
 
 
+def _canonical_resource(url: str) -> str:
+    """Canonical form of an MCP server URI for the resource parameter (MCP spec, RFC 8707):
+    lowercase scheme and host, no fragment, no trailing slash."""
+    p = urlparse(url)
+    path = p.path.rstrip("/")
+    return f"{p.scheme.lower()}://{p.netloc.lower()}{path}" + (f"?{p.query}" if p.query else "")
+
+
+def _resource_indicator(server_url: str, prm_resource: str | None) -> str:
+    """The resource the token is for: the one the Protected Resource Metadata names, if it
+    covers server_url (same origin, and its path is a prefix of server_url's at a segment
+    boundary), otherwise server_url itself. The metadata's value is sent as written: it is
+    what the authorization server knows the resource by."""
+    server = _canonical_resource(server_url)
+    if prm_resource:
+        s, r = urlparse(server), urlparse(_canonical_resource(prm_resource))
+        if (s.scheme, s.netloc) == (r.scheme, r.netloc) and (
+            s.path == r.path or s.path.startswith(r.path + "/")
+        ) and not r.query and not urlparse(prm_resource).fragment:
+            return prm_resource
+    return server
+
+
 def _as_metadata_urls(issuer: str) -> list[str]:
     """Metadata URLs to try, in order, for an authorization server's issuer identifier.
 
@@ -865,7 +888,9 @@ async def _discover_oauth_full(url: str) -> dict:
                         await _assert_safe_url(resource_meta_url)
                         meta_resp = await client.get(resource_meta_url)
                         if meta_resp.status_code == 200:
-                            as_urls = meta_resp.json().get("authorization_servers", [])
+                            prm = meta_resp.json()
+                            prm_resource = prm.get("resource") if isinstance(prm.get("resource"), str) else None
+                            as_urls = prm.get("authorization_servers", [])
                             logger.info("[oauth-discover] Step3: authorization_servers: %s", as_urls)
                             if as_urls:
                                 await _assert_safe_url(as_urls[0])
@@ -883,7 +908,8 @@ async def _discover_oauth_full(url: str) -> dict:
                                     if isinstance(as_meta, dict):
                                         logger.info("[oauth-discover] Step3: scopes_supported: %s",
                                                     as_meta.get("scopes_supported", []))
-                                        return _build_result(as_meta)
+                                        return {**_build_result(as_meta), "prm_found": True,
+                                                "prm_resource": prm_resource}
                     break  # 401/403 received — chain complete or no usable metadata
         except Exception as e:
             logger.info("[oauth-discover] Step3 error: %s", e)
@@ -975,11 +1001,13 @@ def _is_cimd_client_id(client_id: str) -> bool:
         return False
 
 
-async def _check_cimd_document(client_id: str, redirect_uri: str) -> None:
+async def _check_cimd_document(client_id: str, redirect_uri: str) -> list[str]:
     """Raise ValueError if an authorization server would reject our metadata document.
 
     Checked up front because the server reports these problems on its own page, inside the
     login popup, and never redirects back: the tester would just wait until it times out.
+    Returns warnings about the document: things the CIMD draft does not require, but that an
+    authorization server may want (e.g. a name to show on its consent screen).
     """
     if not _is_cimd_client_id(client_id):
         raise ValueError(f"{client_id!r} is not a valid CIMD URL (https with a path is required)")
@@ -999,14 +1027,19 @@ async def _check_cimd_document(client_id: str, redirect_uri: str) -> None:
         raise ValueError(f"{client_id} is not valid JSON") from e
     if not isinstance(doc, dict) or doc.get("client_id") != client_id:
         raise ValueError(f"client_id in the document does not match its URL {client_id}")
-    if not doc.get("client_name"):
-        raise ValueError(f"{client_id} has no client_name")
     redirect_uris = doc.get("redirect_uris")
     if not isinstance(redirect_uris, list) or redirect_uri not in redirect_uris:
         raise ValueError(
             f"redirect URI {redirect_uri} is not listed in {client_id} "
             "(set MCP_TESTER_CIMD_URL to a document that lists it)"
         )
+    warnings = []
+    if not doc.get("client_name"):
+        warnings.append(
+            "the document has no client_name, so the authorization server may show "
+            "only the URL on its consent screen"
+        )
+    return warnings
 
 
 async def _dynamic_register(registration_endpoint: str, redirect_uri: str) -> dict:
@@ -1041,6 +1074,8 @@ class OAuthStartRequest(BaseModel):
     redirect_uri: str = "http://localhost:8080/oauth/callback"
     # How to obtain a client_id when none is given. auto = CIMD, then DCR.
     registration: Literal["auto", "cimd", "dcr"] = "auto"
+    # Send the RFC 8707 resource parameter when the MCP server publishes resource metadata
+    send_resource: bool = True
 
 
 class DiscoverRequest(BaseModel):
@@ -1058,8 +1093,10 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
         client_id = req.client_id.strip()
         client_secret = req.client_secret.strip()
         discovery_info: dict = {}
-        # manual | cimd | dcr — a URL-form Client ID typed by the user is CIMD as well
+        # manual | cimd | dcr — a URL-form Client ID typed by the user is CIMD as well,
+        # told apart by client_id_source
         registration_method = "cimd" if _is_cimd_client_id(client_id) else "manual"
+        client_id_source = "manual" if client_id else "auto"
         registration_note = ""
 
         # ── Step 1: auto-discover OAuth config if any field is missing ──
@@ -1088,7 +1125,9 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
                     # The tester's own document is generated from the same redirect URI, so it
                     # can't be wrong; fetching it would only test the route back to ourselves.
                     if not self_hosted:
-                        await _check_cimd_document(cimd_url, req.redirect_uri)
+                        warnings = await _check_cimd_document(cimd_url, req.redirect_uri)
+                        if warnings:
+                            registration_note = "CIMD document: " + "; ".join(warnings)
                     client_id = cimd_url
                     client_secret = ""  # CIMD clients never have a shared secret
                     registration_method = "cimd"
@@ -1145,6 +1184,22 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
                 content={"success": False, "error": "Could not obtain auth_endpoint / token_endpoint / client_id."},
             )
 
+        if (client_id_source == "manual" and registration_method == "cimd" and discovery_info
+                and not discovery_info.get("client_id_metadata_document_supported")):
+            registration_note = (
+                "The authorization server does not advertise CIMD support "
+                "(client_id_metadata_document_supported); the Client ID URL is sent as is."
+            )
+
+        # ── RFC 8707 resource indicator ──
+        # Sent when the MCP server published Protected Resource Metadata (RFC 9728), i.e. it
+        # follows the 2025-06-18+ authorization spec, which requires the parameter. Servers
+        # found only through the legacy well-known fallback, or configured by hand, don't get
+        # it: some older authorization servers reject a resource parameter they don't expect.
+        resource = None
+        if req.send_resource and discovery_info.get("prm_found"):
+            resource = _resource_indicator(req.mcp_url, discovery_info.get("prm_resource"))
+
         await _assert_safe_url(auth_endpoint)
         await _assert_safe_url(token_endpoint)
 
@@ -1158,6 +1213,7 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
             "client_id": client_id,
             "client_secret": client_secret,
             "redirect_uri": req.redirect_uri,
+            "resource": resource,
             "result": None,
             "ts": time.time(),
         }
@@ -1172,6 +1228,8 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
         }
         if req.scope:
             params["scope"] = req.scope
+        if resource:
+            params["resource"] = resource
 
         auth_url = f"{auth_endpoint}?{urlencode(params)}"
         return {
@@ -1182,6 +1240,8 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
             "issuer": discovery_info.get("issuer"),
             "registration_method": registration_method,
             "registration_note": registration_note,
+            "client_id_source": client_id_source,
+            "resource": resource,
             "dynamic_registration": registration_method == "dcr",
             # None = unknown: discovery is skipped when every field is entered manually
             "supports_cimd": discovery_info.get("client_id_metadata_document_supported"),
@@ -1252,6 +1312,8 @@ async def oauth_callback(
         }
         if pending.get("client_secret"):
             data["client_secret"] = pending["client_secret"]
+        if pending.get("resource"):
+            data["resource"] = pending["resource"]
 
         async with httpx.AsyncClient() as client:
             resp = await client.post(pending["token_endpoint"], data=data, timeout=30.0)

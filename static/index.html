@@ -1044,6 +1044,10 @@ function renderSSOFields(c) {
         <div><label>Client ID <span style="color:var(--text-dim)">(overrides registration)</span></label><input id="sso_client_id" type="text" placeholder="obtained via CIMD / DCR" /></div>
         <div><label>Client Secret <span style="color:var(--text-dim)">(not required with PKCE)</span></label><input id="sso_client_secret" type="password" /></div>
         <div><label>Scope <span style="color:var(--text-dim)">(optional)</span></label><input id="sso_scope" type="text" placeholder="openid profile email" /></div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+          <input id="sso_send_resource" type="checkbox" checked style="width:auto;margin:0" />
+          Send <code>resource</code> parameter (RFC 8707) when the server publishes resource metadata
+        </label>
       </div>
     </details>
     <div id="sso-status-msg"></div>`;
@@ -1266,6 +1270,7 @@ async function handleSSOConnect(url, btn, opts = {}) {
   const redirectUri = document.getElementById('sso_redirect_uri')?.value || `${window.location.origin}/oauth/callback`;
   const body = {
     mcp_url: url, redirect_uri: redirectUri, registration,
+    send_resource:  document.getElementById('sso_send_resource')?.checked ?? true,
     auth_endpoint:  document.getElementById('sso_auth_endpoint')?.value.trim()  || '',
     token_endpoint: document.getElementById('sso_token_endpoint')?.value.trim() || '',
     client_id:      document.getElementById('sso_client_id')?.value.trim()      || '',
@@ -1297,10 +1302,11 @@ async function handleSSOConnect(url, btn, opts = {}) {
     const registration_note = startData.registration_note || opts.note || '';
     canRetryDCR = registration_method === 'cimd' && startData.supports_dynamic_registration === true && !body.client_id;
     const issuerSuffix = issuer ? ' · ' + escHtml(issuer) : '';
+    const noteSuffix = registration_note ? '<br>' + escHtml(registration_note) : '';
     if (registration_method === 'cimd')
-      setSSOStatusMsg(`✓ Using Client ID Metadata Document${issuerSuffix}`);
+      setSSOStatusMsg(`✓ Using Client ID Metadata Document${startData.client_id_source === 'manual' ? ' (entered URL)' : ''}${issuerSuffix}${noteSuffix}`);
     else if (registration_method === 'dcr')
-      setSSOStatusMsg(`✓ Client ID registered automatically (DCR)${issuerSuffix}${registration_note ? '<br>' + escHtml(registration_note) : ''}`);
+      setSSOStatusMsg(`✓ Client ID registered automatically (DCR)${issuerSuffix}${noteSuffix}`);
 
     const popup = window.open(auth_url, 'sso_login', 'width=620,height=720,left=300,top=80,scrollbars=yes,resizable=yes');
     showSSOOverlay(auth_url, popup, canRetryDCR);
@@ -1319,6 +1325,8 @@ async function handleSSOConnect(url, btn, opts = {}) {
       client_id: startData.client_id || null,
       registration_method: startData.registration_method || null,
       registration_note,
+      client_id_source: startData.client_id_source || null,
+      resource: startData.resource || null,
       supports_cimd: startData.supports_cimd ?? null,
       supports_dynamic_registration: startData.supports_dynamic_registration ?? null,
       scopes_supported: startData.scopes_supported || [],
@@ -2743,9 +2751,12 @@ function renderAuthInspector(debug) {
     if (oauth.token_endpoint)         html += `<div class="ai-row"><span class="ai-key">token URL</span><span class="ai-val">${escHtml(oauth.token_endpoint)}</span></div>`;
     if (oauth.client_id)              html += `<div class="ai-row"><span class="ai-key">client ID</span><span class="ai-val">${escHtml(oauth.client_id)}</span></div>`;
     if (oauth.registration_method) {
-      const regLabel = { cimd: '✓ CIMD (metadata document)', dcr: '✓ DCR (dynamic)', manual: 'manual' }[oauth.registration_method] || oauth.registration_method;
+      const regLabel = oauth.registration_method === 'cimd' && oauth.client_id_source === 'manual'
+        ? '✓ CIMD (entered URL)'
+        : { cimd: '✓ CIMD (metadata document)', dcr: '✓ DCR (dynamic)', manual: 'manual' }[oauth.registration_method] || oauth.registration_method;
       html += `<div class="ai-row"><span class="ai-key">reg</span><span class="ai-val ${oauth.registration_method === 'manual' ? '' : 'ai-val-ok'}">${escHtml(regLabel)}</span></div>`;
     }
+    if (oauth.resource)               html += `<div class="ai-row"><span class="ai-key">resource</span><span class="ai-val">${escHtml(oauth.resource)}</span></div>`;
     if (oauth.registration_note)      html += `<div class="ai-row"><span class="ai-key">reg note</span><span class="ai-val">${escHtml(oauth.registration_note)}</span></div>`;
     if (oauth.supports_cimd != null)
       html += `<div class="ai-row"><span class="ai-key">AS supports</span><span class="ai-val">CIMD ${oauth.supports_cimd ? '✓' : '✗'} · DCR ${oauth.supports_dynamic_registration ? '✓' : '✗'}</span></div>`;
