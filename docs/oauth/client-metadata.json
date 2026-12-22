@@ -1,0 +1,12 @@
+{
+  "client_id": "https://ytkoka.github.io/mcp-tester/oauth/client-metadata.json",
+  "client_name": "MCP Tester",
+  "client_uri": "https://ytkoka.github.io/mcp-tester/",
+  "redirect_uris": [
+    "http://localhost:8080/oauth/callback",
+    "http://127.0.0.1:8080/oauth/callback"
+  ],
+  "grant_types": ["authorization_code"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}

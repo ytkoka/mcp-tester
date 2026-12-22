@@ -52,6 +52,7 @@ No install? Use the [live demo](https://mcp-tester-gsei.onrender.com) (free tier
 | **Protocol Messages** | Collapsible history of all MCP JSON-RPC calls made during the session — `initialize`, `tools/list`, `resources/list`, `prompts/list`, `tools/call`, `resources/read`, `prompts/get` |
 | **Multiple auth methods** | None · Bearer Token · OAuth2 Client Credentials · SSO (Authorization Code + PKCE) · Custom Header |
 | **SSO auto-discovery** | Discovers OAuth endpoints from `/.well-known/oauth-authorization-server` and MCP `WWW-Authenticate` headers |
+| **Client ID Metadata Documents (CIMD)** | Uses a published metadata document URL as the client ID when the authorization server supports it; falls back to Dynamic Client Registration |
 | **Dynamic Client Registration** | Registers an OAuth client automatically (RFC 7591) — no Client ID required |
 | **Multiple transports** | Streamable HTTP (MCP 2025) and SSE, with automatic fallback |
 | **Connection history** | Remembers the last 8 connections in the browser |
@@ -218,6 +219,8 @@ When hosting a public demo, set these two variables together:
 
 For finer control, `MCP_TESTER_BLOCK_PRIVATE_IPS` and `MCP_TESTER_DISABLE_CLAUDE_API` can be set individually.
 
+`MCP_TESTER_CIMD_URL` replaces the Client ID Metadata Document, which you need for SSO via CIMD on a local port or host other than `localhost:8080` (over public HTTPS, MCP Tester serves its own). See [docs/auth.md](docs/auth.md#client-id-metadata-documents-cimd).
+
 ---
 
 ## Auth methods
@@ -225,7 +228,7 @@ For finer control, `MCP_TESTER_BLOCK_PRIVATE_IPS` and `MCP_TESTER_DISABLE_CLAUDE
 - **None** — no authentication headers are added.
 - **Bearer Token** — adds `Authorization: Bearer <token>` to every MCP request.
 - **OAuth2 Client Credentials (OAuth CC)** — fetches a token from a token endpoint using the client credentials grant, then uses it as a Bearer token.
-- **SSO (OAuth2 Authorization Code + PKCE)** — opens a browser popup for interactive SSO login; no manual Client ID is required if the server supports Dynamic Client Registration.
+- **SSO (OAuth2 Authorization Code + PKCE)** — opens a browser popup for interactive SSO login; no manual Client ID is required if the server supports Client ID Metadata Documents (CIMD) or Dynamic Client Registration.
 - **Custom Header** — adds a single arbitrary header (e.g. `X-API-Key: abc123`) to MCP requests.
 
 Required fields, the SSO flow, and Advanced Settings: see [docs/auth.md](docs/auth.md).
