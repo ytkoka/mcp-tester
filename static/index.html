@@ -797,6 +797,11 @@ details summary::-webkit-details-marker { display: none; }
     <h3>Browser Authentication</h3>
     <p>Complete the SSO login in the popup window.<br>The app will connect automatically when done.</p>
     <a href="#" id="sso-open-link" class="sso-link">↗ Click here if popup didn't open</a>
+    <div id="sso-retry-dcr" style="display:none;margin-bottom:12px">
+      <p style="margin-bottom:8px;font-size:12px">Using a Client ID Metadata Document (CIMD).
+        If the login page shows a client error, the server may not accept it.</p>
+      <button class="btn-cancel" onclick="window._cancelSSO && window._cancelSSO('retry-dcr')">Retry with DCR</button>
+    </div>
     <button class="btn-cancel" onclick="window._cancelSSO && window._cancelSSO()">Cancel</button>
   </div>
 </div>
@@ -1015,7 +1020,8 @@ function renderSSOFields(c) {
   c.innerHTML = `
     <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;font-size:12px;color:var(--text-muted);line-height:1.6">
       OAuth config is <strong style="color:var(--text)">auto-discovered</strong> from the MCP server.
-      Client ID is obtained automatically via <strong style="color:var(--text)">Dynamic Client Registration</strong> (RFC 7591).
+      Client ID is obtained automatically via <strong style="color:var(--text)">Client ID Metadata Document</strong> (CIMD)
+      or <strong style="color:var(--text)">Dynamic Client Registration</strong> (DCR, RFC 7591).
     </div>
     <div>
       <label>Redirect URI <span style="color:var(--text-dim)">(auto-configured)</span></label>
@@ -1029,7 +1035,13 @@ function renderSSOFields(c) {
       <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
         <div><label>Authorization URL</label><input id="sso_auth_endpoint" type="url" placeholder="auto-discovered" /></div>
         <div><label>Token Endpoint URL</label><input id="sso_token_endpoint" type="url" placeholder="auto-discovered" /></div>
-        <div><label>Client ID</label><input id="sso_client_id" type="text" placeholder="auto-registered via Dynamic Registration" /></div>
+        <div><label for="sso_registration">Client registration</label>
+          <select id="sso_registration">
+            <option value="auto">Auto (CIMD, then DCR)</option>
+            <option value="cimd">CIMD only</option>
+            <option value="dcr">DCR only</option>
+          </select></div>
+        <div><label>Client ID <span style="color:var(--text-dim)">(overrides registration)</span></label><input id="sso_client_id" type="text" placeholder="obtained via CIMD / DCR" /></div>
         <div><label>Client Secret <span style="color:var(--text-dim)">(not required with PKCE)</span></label><input id="sso_client_secret" type="password" /></div>
         <div><label>Scope <span style="color:var(--text-dim)">(optional)</span></label><input id="sso_scope" type="text" placeholder="openid profile email" /></div>
       </div>
@@ -1220,9 +1232,14 @@ async function doConnect(url, auth, transport) {
 }
 
 // ── SSO flow ─────────────────────────────────────────────────────
-async function handleSSOConnect(url, btn) {
-  // Check token cache first — skip OAuth popup if still valid
-  const cached = getCachedToken(url);
+// opts.registration overrides the Client registration setting (used by "Retry with DCR"),
+// and opts.note is recorded as the registration note when the server gives none.
+async function handleSSOConnect(url, btn, opts = {}) {
+  const registration = opts.registration || document.getElementById('sso_registration')?.value || 'auto';
+  // Check token cache first — skip OAuth popup if still valid. A token obtained another way
+  // doesn't count when a specific registration method was picked: the point is to test it.
+  let cached = opts.registration ? null : getCachedToken(url);
+  if (cached && registration !== 'auto' && cached.oauthMeta?.registration_method !== registration) cached = null;
   if (cached) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner"></span> Connecting...';
@@ -1248,7 +1265,7 @@ async function handleSSOConnect(url, btn) {
 
   const redirectUri = document.getElementById('sso_redirect_uri')?.value || `${window.location.origin}/oauth/callback`;
   const body = {
-    mcp_url: url, redirect_uri: redirectUri,
+    mcp_url: url, redirect_uri: redirectUri, registration,
     auth_endpoint:  document.getElementById('sso_auth_endpoint')?.value.trim()  || '',
     token_endpoint: document.getElementById('sso_token_endpoint')?.value.trim() || '',
     client_id:      document.getElementById('sso_client_id')?.value.trim()      || '',
@@ -1260,6 +1277,10 @@ async function handleSSOConnect(url, btn) {
   btn.innerHTML = '<span class="spinner"></span> Discovering OAuth config...';
   setSSOStatusMsg('');
 
+  // CIMD can fail where DCR would work (the server may only accept some client ID domains),
+  // and it fails on the server's own page inside the popup, so the user is offered DCR.
+  let canRetryDCR = false;
+  let retryDCR = false;
   try {
     const startResp = await fetch('/api/oauth/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -1272,12 +1293,17 @@ async function handleSSOConnect(url, btn) {
       throw new Error(startData.error || 'OAuth start failed');
     }
 
-    const { state, auth_url, dynamic_registration, issuer } = startData;
-    if (dynamic_registration)
-      setSSOStatusMsg(`✓ Client ID registered automatically${issuer ? ' · ' + escHtml(issuer) : ''}`);
+    const { state, auth_url, registration_method, issuer } = startData;
+    const registration_note = startData.registration_note || opts.note || '';
+    canRetryDCR = registration_method === 'cimd' && startData.supports_dynamic_registration === true && !body.client_id;
+    const issuerSuffix = issuer ? ' · ' + escHtml(issuer) : '';
+    if (registration_method === 'cimd')
+      setSSOStatusMsg(`✓ Using Client ID Metadata Document${issuerSuffix}`);
+    else if (registration_method === 'dcr')
+      setSSOStatusMsg(`✓ Client ID registered automatically (DCR)${issuerSuffix}${registration_note ? '<br>' + escHtml(registration_note) : ''}`);
 
     const popup = window.open(auth_url, 'sso_login', 'width=620,height=720,left=300,top=80,scrollbars=yes,resizable=yes');
-    showSSOOverlay(auth_url, popup);
+    showSSOOverlay(auth_url, popup, canRetryDCR);
     btn.textContent = 'SSO auth in progress...';
 
     const token = await waitForSSOToken(state, popup);
@@ -1291,7 +1317,10 @@ async function handleSSOConnect(url, btn) {
       authorization_endpoint: startData.authorization_endpoint || null,
       token_endpoint: startData.token_endpoint || null,
       client_id: startData.client_id || null,
-      dynamic_registration: startData.dynamic_registration ?? null,
+      registration_method: startData.registration_method || null,
+      registration_note,
+      supports_cimd: startData.supports_cimd ?? null,
+      supports_dynamic_registration: startData.supports_dynamic_registration ?? null,
       scopes_supported: startData.scopes_supported || [],
     };
     setCachedToken(url, token, expiresAt, oauthMeta);
@@ -1305,11 +1334,26 @@ async function handleSSOConnect(url, btn) {
 
   } catch (e) {
     hideSSOOverlay();
-    if (e !== 'cancelled') showError(typeof e === 'string' ? e : (e.message || 'SSO authentication failed'));
+    if (e === 'retry-dcr') retryDCR = true;
+    else if (e !== 'cancelled') {
+      showError(typeof e === 'string' ? e : (e.message || 'SSO authentication failed'));
+      if (canRetryDCR) offerDCRRetry(url, btn);
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = 'Connect & Fetch Tools';
   }
+  if (retryDCR)
+    await handleSSOConnect(url, btn, { registration: 'dcr', note: 'Retried with DCR: the CIMD login did not complete' });
+}
+
+function offerDCRRetry(url, btn) {
+  const el = document.getElementById('sso-status-msg');
+  if (!el) return;
+  el.innerHTML = '<span style="font-size:11px;color:var(--warning)">The login with CIMD failed.</span> ' +
+    '<button type="button" class="btn-cancel" style="display:inline-block;margin:4px 0 0;padding:3px 10px">Retry with DCR</button>';
+  el.querySelector('button').onclick = () =>
+    handleSSOConnect(url, btn, { registration: 'dcr', note: 'Retried with DCR: the CIMD login failed' });
 }
 
 function setSSOStatusMsg(msg) {
@@ -1340,11 +1384,12 @@ function waitForSSOToken(state, popup) {
     // Cancel button (_cancelSSO below), which is a real user action rather than an
     // unreliable window-state read.
     timeoutTimer = setTimeout(() => { if (!done) { cleanup(); reject('Authentication timed out (5 min)'); } }, 300000);
-    window._cancelSSO = () => { if (!done) { cleanup(); if (popup && !popup.closed) popup.close(); reject('cancelled'); } };
+    window._cancelSSO = (reason = 'cancelled') => { if (!done) { cleanup(); if (popup && !popup.closed) popup.close(); reject(reason); } };
   });
 }
 
-function showSSOOverlay(authUrl, popup) {
+function showSSOOverlay(authUrl, popup, canRetryDCR = false) {
+  document.getElementById('sso-retry-dcr').style.display = canRetryDCR ? 'block' : 'none';
   const link = document.getElementById('sso-open-link');
   link.href = authUrl;
   link.onclick = e => { e.preventDefault(); if (popup && !popup.closed) popup.focus(); else window.open(authUrl, 'sso_login', 'width=620,height=720,scrollbars=yes'); };
@@ -2697,8 +2742,13 @@ function renderAuthInspector(debug) {
     if (oauth.authorization_endpoint) html += `<div class="ai-row"><span class="ai-key">auth URL</span><span class="ai-val">${escHtml(oauth.authorization_endpoint)}</span></div>`;
     if (oauth.token_endpoint)         html += `<div class="ai-row"><span class="ai-key">token URL</span><span class="ai-val">${escHtml(oauth.token_endpoint)}</span></div>`;
     if (oauth.client_id)              html += `<div class="ai-row"><span class="ai-key">client ID</span><span class="ai-val">${escHtml(oauth.client_id)}</span></div>`;
-    if (oauth.dynamic_registration != null)
-      html += `<div class="ai-row"><span class="ai-key">reg</span><span class="ai-val ${oauth.dynamic_registration ? 'ai-val-ok' : ''}">${oauth.dynamic_registration ? '✓ dynamic (auto)' : 'manual'}</span></div>`;
+    if (oauth.registration_method) {
+      const regLabel = { cimd: '✓ CIMD (metadata document)', dcr: '✓ DCR (dynamic)', manual: 'manual' }[oauth.registration_method] || oauth.registration_method;
+      html += `<div class="ai-row"><span class="ai-key">reg</span><span class="ai-val ${oauth.registration_method === 'manual' ? '' : 'ai-val-ok'}">${escHtml(regLabel)}</span></div>`;
+    }
+    if (oauth.registration_note)      html += `<div class="ai-row"><span class="ai-key">reg note</span><span class="ai-val">${escHtml(oauth.registration_note)}</span></div>`;
+    if (oauth.supports_cimd != null)
+      html += `<div class="ai-row"><span class="ai-key">AS supports</span><span class="ai-val">CIMD ${oauth.supports_cimd ? '✓' : '✗'} · DCR ${oauth.supports_dynamic_registration ? '✓' : '✗'}</span></div>`;
     html += `</div>`;
   }
 

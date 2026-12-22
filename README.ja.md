@@ -54,6 +54,7 @@ mcp-tester        # http://localhost:8080 を開く
 | **プロトコルメッセージ** | セッション中に発生した全 MCP JSON-RPC 呼び出し(`initialize`、`tools/list`、`resources/list`、`prompts/list`、`tools/call`、`resources/read`、`prompts/get`)の折りたたみ可能な履歴 |
 | **複数の認証方式** | None・Bearer Token・OAuth2 Client Credentials・SSO(Authorization Code + PKCE)・カスタムヘッダー |
 | **SSO 自動検出** | `/.well-known/oauth-authorization-server` および MCP の `WWW-Authenticate` ヘッダーから OAuth エンドポイントを自動検出 |
+| **Client ID Metadata Documents(CIMD)** | 認可サーバーが対応していれば、公開済みメタデータドキュメントの URL を Client ID として使用。使えない場合は Dynamic Client Registration にフォールバック |
 | **Dynamic Client Registration** | OAuth クライアントを自動登録(RFC 7591)— Client ID の手動入力が不要 |
 | **複数トランスポート** | Streamable HTTP(MCP 2025)と SSE に対応、自動フォールバックあり |
 | **接続履歴** | ブラウザ内に直近8件の接続先を記憶 |
@@ -222,6 +223,8 @@ remote-mcp-server-tester
 
 より細かく制御したい場合は、`MCP_TESTER_BLOCK_PRIVATE_IPS` と `MCP_TESTER_DISABLE_CLAUDE_API` を個別に設定することもできます。
 
+`MCP_TESTER_CIMD_URL` で、Client ID Metadata Document を差し替えられます。`localhost:8080` 以外のローカルのポートやホストで CIMD による SSO を使う場合に必要です(公開 HTTPS で動かす場合は MCP Tester が自前の文書を配信します)。[docs/auth.md](docs/auth.md#client-id-metadata-documents-cimd)(英語)を参照してください。
+
 ---
 
 ## 認証方式
@@ -229,7 +232,7 @@ remote-mcp-server-tester
 - **None** — 認証ヘッダーは追加されません。
 - **Bearer Token** — すべての MCP リクエストに `Authorization: Bearer <token>` を追加します。
 - **OAuth2 Client Credentials(OAuth CC)** — client credentials グラントを使ってトークンエンドポイントからトークンを取得し、Bearer トークンとして使用します。
-- **SSO(OAuth2 Authorization Code + PKCE)** — 対話的な SSO ログイン用のブラウザポップアップを開きます。サーバーが Dynamic Client Registration に対応していれば、Client ID の手動入力は不要です。
+- **SSO(OAuth2 Authorization Code + PKCE)** — 対話的な SSO ログイン用のブラウザポップアップを開きます。サーバーが Client ID Metadata Documents(CIMD)または Dynamic Client Registration に対応していれば、Client ID の手動入力は不要です。
 - **カスタムヘッダー** — MCP リクエストに任意の単一ヘッダー(例: `X-API-Key: abc123`)を追加します。
 
 必須フィールド、SSO のフロー、Advanced Settings については [docs/auth.md](docs/auth.md)(英語)を参照してください。

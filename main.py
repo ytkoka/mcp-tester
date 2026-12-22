@@ -10,7 +10,7 @@ import re
 import secrets
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from urllib.parse import urlencode, urlparse
 
 import httpx
@@ -757,6 +757,28 @@ async def _assert_safe_url(url: str) -> None:
             raise ValueError(f"URL host {host!r} resolves to a private/reserved address: {ip}")
 
 
+def _as_metadata_urls(issuer: str) -> list[str]:
+    """Metadata URLs to try, in order, for an authorization server's issuer identifier.
+
+    RFC 8414 puts the well-known segment between the host and the issuer's path
+    (https://as/realms/x → https://as/.well-known/oauth-authorization-server/realms/x);
+    OpenID Connect Discovery appends it to the issuer instead. Both are tried, OAuth first.
+    """
+    p = urlparse(issuer)
+    base = f"{p.scheme}://{p.netloc}"
+    path = p.path.rstrip("/")
+    if not path:
+        return [f"{base}/.well-known/oauth-authorization-server",
+                f"{base}/.well-known/openid-configuration"]
+    return [
+        f"{base}/.well-known/oauth-authorization-server{path}",
+        f"{base}/.well-known/openid-configuration{path}",
+        f"{base}{path}/.well-known/openid-configuration",
+        # Not in either spec, but some servers serve it here (the tester's earlier behavior)
+        f"{base}{path}/.well-known/oauth-authorization-server",
+    ]
+
+
 async def _discover_oauth_full(url: str) -> dict:
     """
     OAuth discovery — RFC 9728 chain has highest priority:
@@ -776,7 +798,8 @@ async def _discover_oauth_full(url: str) -> dict:
         either may serve a scopes_supported that differs from the real AS.
 
     Returns dict with found, authorization_endpoint, token_endpoint,
-    registration_endpoint, issuer, scopes_supported.
+    registration_endpoint, client_id_metadata_document_supported, issuer,
+    scopes_supported.
     """
     await _assert_safe_url(url)
 
@@ -790,6 +813,7 @@ async def _discover_oauth_full(url: str) -> dict:
             "authorization_endpoint": d.get("authorization_endpoint"),
             "token_endpoint": d.get("token_endpoint"),
             "registration_endpoint": d.get("registration_endpoint"),
+            "client_id_metadata_document_supported": d.get("client_id_metadata_document_supported") is True,
             "issuer": d.get("issuer"),
             "scopes_supported": d.get("scopes_supported", []),
         }
@@ -844,19 +868,22 @@ async def _discover_oauth_full(url: str) -> dict:
                             as_urls = meta_resp.json().get("authorization_servers", [])
                             logger.info("[oauth-discover] Step3: authorization_servers: %s", as_urls)
                             if as_urls:
-                                as_well_known = f"{as_urls[0]}/.well-known/oauth-authorization-server"
                                 await _assert_safe_url(as_urls[0])
-                                as_resp = await client.get(as_well_known)
-                                scopes = (
-                                    as_resp.json().get("scopes_supported", [])
-                                    if as_resp.status_code == 200 else []
-                                )
-                                logger.info(
-                                    "[oauth-discover] Step3: AS metadata %s → %s | scopes_supported: %d: %s",
-                                    as_well_known, as_resp.status_code, len(scopes), scopes,
-                                )
-                                if as_resp.status_code == 200:
-                                    return _build_result(as_resp.json())
+                                for as_well_known in _as_metadata_urls(as_urls[0]):
+                                    try:
+                                        as_resp = await client.get(as_well_known)
+                                        as_meta = as_resp.json() if as_resp.status_code == 200 else None
+                                    except (httpx.HTTPError, ValueError) as e:
+                                        logger.info("[oauth-discover] Step3: AS metadata %s → %s", as_well_known, e)
+                                        continue
+                                    logger.info(
+                                        "[oauth-discover] Step3: AS metadata %s → %s",
+                                        as_well_known, as_resp.status_code,
+                                    )
+                                    if isinstance(as_meta, dict):
+                                        logger.info("[oauth-discover] Step3: scopes_supported: %s",
+                                                    as_meta.get("scopes_supported", []))
+                                        return _build_result(as_meta)
                     break  # 401/403 received — chain complete or no usable metadata
         except Exception as e:
             logger.info("[oauth-discover] Step3 error: %s", e)
@@ -868,6 +895,118 @@ async def _discover_oauth_full(url: str) -> dict:
         return fallback
 
     return {"found": False}
+
+
+# ── Client ID Metadata Documents (CIMD) ──────────────────────────
+#
+# With CIMD the client_id *is* an HTTPS URL, and the authorization server fetches the
+# client's metadata from it. A tester running on localhost can't serve such a URL itself, so
+# the document for localhost:8080 is published through GitHub Pages
+# (docs/oauth/client-metadata.json). A tester reached over public HTTPS (the live demo, any
+# hosted copy) serves its own at /oauth/client-metadata.json instead. MCP_TESTER_CIMD_URL
+# overrides both, for local setups on another port or host.
+_DEFAULT_CIMD_URL = "https://ytkoka.github.io/mcp-tester/oauth/client-metadata.json"
+_CIMD_PATH = "/oauth/client-metadata.json"
+_CIMD_MAX_BYTES = 5 * 1024  # size limit recommended by the CIMD draft
+
+
+def _is_loopback_host(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _self_hosted_cimd_url(request: Request, redirect_uri: str) -> str | None:
+    """The URL of the document this tester serves itself, if an authorization server can use it.
+
+    That needs public HTTPS, and redirect_uri has to be this tester's own callback: it comes
+    from the browser (window.location.origin), so it names the origin the user reached even
+    behind a reverse proxy, and comparing it with the Host header rules out another origin.
+    """
+    p = urlparse(redirect_uri)
+    if p.scheme != "https" or not p.hostname or _is_loopback_host(p.hostname):
+        return None
+    if p.path != "/oauth/callback" or p.query or p.fragment:
+        return None
+    if p.netloc.lower() != request.headers.get("host", "").lower():
+        return None
+    return f"https://{p.netloc}{_CIMD_PATH}"
+
+
+def _select_cimd_url(request: Request, redirect_uri: str) -> tuple[str, bool]:
+    """(client_id URL, whether this tester serves the document itself)."""
+    configured = os.environ.get("MCP_TESTER_CIMD_URL", "").strip()
+    if configured:
+        return configured, False
+    own = _self_hosted_cimd_url(request, redirect_uri)
+    if own:
+        return own, True
+    return _DEFAULT_CIMD_URL, False
+
+
+def _client_metadata(base_url: str) -> dict:
+    """Metadata for this tester as a public client: same fields as the DCR request."""
+    return {
+        "client_id": f"{base_url}{_CIMD_PATH}",
+        "client_name": "MCP Tester",
+        "client_uri": "https://github.com/ytkoka/mcp-tester",
+        "redirect_uris": [f"{base_url}/oauth/callback"],
+        "grant_types": ["authorization_code"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    }
+
+
+def _is_cimd_client_id(client_id: str) -> bool:
+    """True if client_id has the URL form CIMD requires: https, with a path, and without
+    a fragment, credentials or dot segments."""
+    try:
+        p = urlparse(client_id)
+        return bool(
+            p.scheme == "https" and p.hostname and p.path not in ("", "/")
+            and not p.fragment and p.username is None and p.password is None
+            and not {".", ".."} & set(p.path.split("/"))
+        )
+    except ValueError:
+        return False
+
+
+async def _check_cimd_document(client_id: str, redirect_uri: str) -> None:
+    """Raise ValueError if an authorization server would reject our metadata document.
+
+    Checked up front because the server reports these problems on its own page, inside the
+    login popup, and never redirects back: the tester would just wait until it times out.
+    """
+    if not _is_cimd_client_id(client_id):
+        raise ValueError(f"{client_id!r} is not a valid CIMD URL (https with a path is required)")
+    try:
+        # Redirects are an error here: authorization servers must not follow them.
+        async with httpx.AsyncClient(follow_redirects=False, timeout=6.0) as client:
+            resp = await client.get(client_id, headers={"Accept": "application/json"})
+    except httpx.HTTPError as e:
+        raise ValueError(f"could not fetch {client_id}: {e or type(e).__name__}") from e
+    if resp.status_code != 200:
+        raise ValueError(f"{client_id} returned HTTP {resp.status_code} (200 is required)")
+    if len(resp.content) > _CIMD_MAX_BYTES:
+        raise ValueError(f"{client_id} is larger than {_CIMD_MAX_BYTES} bytes")
+    try:
+        doc = resp.json()
+    except ValueError as e:
+        raise ValueError(f"{client_id} is not valid JSON") from e
+    if not isinstance(doc, dict) or doc.get("client_id") != client_id:
+        raise ValueError(f"client_id in the document does not match its URL {client_id}")
+    if not doc.get("client_name"):
+        raise ValueError(f"{client_id} has no client_name")
+    redirect_uris = doc.get("redirect_uris")
+    if not isinstance(redirect_uris, list) or redirect_uri not in redirect_uris:
+        raise ValueError(
+            f"redirect URI {redirect_uri} is not listed in {client_id} "
+            "(set MCP_TESTER_CIMD_URL to a document that lists it)"
+        )
 
 
 async def _dynamic_register(registration_endpoint: str, redirect_uri: str) -> dict:
@@ -900,6 +1039,8 @@ class OAuthStartRequest(BaseModel):
     client_secret: str = ""
     scope: str = ""
     redirect_uri: str = "http://localhost:8080/oauth/callback"
+    # How to obtain a client_id when none is given. auto = CIMD, then DCR.
+    registration: Literal["auto", "cimd", "dcr"] = "auto"
 
 
 class DiscoverRequest(BaseModel):
@@ -917,6 +1058,9 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
         client_id = req.client_id.strip()
         client_secret = req.client_secret.strip()
         discovery_info: dict = {}
+        # manual | cimd | dcr — a URL-form Client ID typed by the user is CIMD as well
+        registration_method = "cimd" if _is_cimd_client_id(client_id) else "manual"
+        registration_note = ""
 
         # ── Step 1: auto-discover OAuth config if any field is missing ──
         if not auth_endpoint or not token_endpoint or not client_id:
@@ -936,7 +1080,34 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
             auth_endpoint = auth_endpoint or discovery_info.get("authorization_endpoint", "")
             token_endpoint = token_endpoint or discovery_info.get("token_endpoint", "")
 
-        # ── Step 2: Dynamic Client Registration if client_id is still missing ──
+        # ── Step 2a: Client ID Metadata Document, if the server supports it ──
+        if not client_id and req.registration != "dcr":
+            if discovery_info.get("client_id_metadata_document_supported"):
+                try:
+                    cimd_url, self_hosted = _select_cimd_url(request, req.redirect_uri)
+                    # The tester's own document is generated from the same redirect URI, so it
+                    # can't be wrong; fetching it would only test the route back to ourselves.
+                    if not self_hosted:
+                        await _check_cimd_document(cimd_url, req.redirect_uri)
+                    client_id = cimd_url
+                    client_secret = ""  # CIMD clients never have a shared secret
+                    registration_method = "cimd"
+                except ValueError as e:
+                    registration_note = f"CIMD could not be used: {e}"
+                    logger.warning("[oauth-start] %s", registration_note)
+            elif req.registration == "cimd":
+                registration_note = (
+                    "The authorization server does not advertise CIMD support "
+                    "(client_id_metadata_document_supported). To try it anyway, enter the "
+                    "metadata document URL as the Client ID in Advanced Settings."
+                )
+            if not client_id and req.registration == "cimd":
+                return JSONResponse(
+                    status_code=400,
+                    content={"success": False, "error": registration_note, "needs_client_id": True},
+                )
+
+        # ── Step 2b: Dynamic Client Registration if client_id is still missing ──
         if not client_id:
             reg_ep = discovery_info.get("registration_endpoint")
             if not reg_ep:
@@ -945,7 +1116,8 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
                     content={
                         "success": False,
                         "error": (
-                            "The server does not support Dynamic Client Registration (RFC 7591).\n"
+                            (f"{registration_note}\n" if registration_note else "")
+                            + "The server does not support Dynamic Client Registration (RFC 7591).\n"
                             "Please enter a Client ID in Advanced Settings."
                         ),
                         "needs_client_id": True,
@@ -964,6 +1136,7 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
                 )
             client_id = reg.get("client_id", "")
             client_secret = reg.get("client_secret", client_secret)
+            registration_method = "dcr"
             logger.info("Dynamic registration succeeded: client_id=%s", client_id)
 
         if not auth_endpoint or not token_endpoint or not client_id:
@@ -1007,7 +1180,14 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
             "auth_url": auth_url,
             "client_id": client_id,
             "issuer": discovery_info.get("issuer"),
-            "dynamic_registration": bool(discovery_info.get("registration_endpoint") and not req.client_id),
+            "registration_method": registration_method,
+            "registration_note": registration_note,
+            "dynamic_registration": registration_method == "dcr",
+            # None = unknown: discovery is skipped when every field is entered manually
+            "supports_cimd": discovery_info.get("client_id_metadata_document_supported"),
+            "supports_dynamic_registration": (
+                bool(discovery_info.get("registration_endpoint")) if discovery_info else None
+            ),
             "authorization_endpoint": auth_endpoint,
             "token_endpoint": token_endpoint,
             "scopes_supported": discovery_info.get("scopes_supported", []),
@@ -1018,6 +1198,27 @@ async def oauth_start(request: Request, req: OAuthStartRequest):
             status_code=400,
             content={"success": False, "error": str(e), "error_type": type(e).__name__},
         )
+
+
+@app.get(_CIMD_PATH)
+async def oauth_client_metadata(request: Request):
+    """Client ID Metadata Document for this tester, when it is reached over HTTPS.
+
+    Built from the Host header, so the client_id is the URL the authorization server fetched.
+    The scheme comes from X-Forwarded-Proto when a TLS-terminating proxy (e.g. Render) sets it.
+    """
+    host = request.headers.get("host", "")
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip().lower()
+    hostname = urlparse(f"//{host}").hostname or ""
+    if proto != "https" or not hostname or _is_loopback_host(hostname):
+        return JSONResponse(
+            status_code=404,
+            content={"error": "The client metadata document is only served over public HTTPS."},
+        )
+    return JSONResponse(
+        _client_metadata(f"https://{host}"),
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.get("/oauth/callback")
@@ -1089,6 +1290,7 @@ async def oauth_discover(request: Request, req: DiscoverRequest):
         result = await _discover_oauth_full(req.url)
         if result.get("found"):
             result["supports_dynamic_registration"] = bool(result.get("registration_endpoint"))
+            result["supports_cimd"] = result["client_id_metadata_document_supported"]
         return result
     except Exception as e:
         logger.exception("OAuth discover failed")
