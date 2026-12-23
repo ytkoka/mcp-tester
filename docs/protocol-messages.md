@@ -19,7 +19,7 @@ After connecting (and during subsequent interactions), a **Protocol Messages** c
   - The method name (`initialize`, `tools/call`, etc.)
   - Elapsed milliseconds since the connection was established
 - Click any entry to expand it and view the full JSON payload
-- The history is cleared automatically on every new **Connect & Fetch Tools** click
+- The history is cleared automatically on every new **Scan Server** click
 
 ## Limits
 
