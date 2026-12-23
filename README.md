@@ -181,7 +181,7 @@ Open **http://localhost:8080** in your browser. Set `PORT` (default `8080`) to l
 1. Enter the **MCP Server URL** (e.g. `https://api.example.com/mcp`)
 2. Choose a **Transport** (Auto / Streamable HTTP / SSE)
 3. Select an **Auth Method** and fill in credentials (see [Auth methods](#auth-methods))
-4. Click **Connect & Fetch Tools**
+4. Click **Scan Server**
 
 On connect, the tool simultaneously fetches **Tools, Resources, and Prompts** from the server.  
 Primitives not supported by the server simply show an empty state — no error is raised.

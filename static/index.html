@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MCP Server Tester</title>
+<title>MCP Security Scanner</title>
 <script>
 // Applied synchronously (before CSS paints) to avoid a flash of the wrong theme.
 (function() {
@@ -351,6 +351,82 @@ details summary::-webkit-details-marker { display: none; }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
+/* Header scope line */
+.brand-icon { flex-shrink: 0; }
+.header-scope { font-size: 11px; color: var(--text-dim); margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) { .header-scope { display: none; } }
+
+/* Empty state (scanner landing) */
+.scan-empty { max-width: 760px; margin: 0 auto; padding: 48px 20px; }
+.scan-empty h2 { font-size: 20px; font-weight: 600; color: var(--text); margin: 14px 0 6px; }
+.scan-empty > p { font-size: 13px; color: var(--text-muted); }
+.scan-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 22px 0 16px; text-align: left; }
+.scan-check { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.scan-check b { display: block; font-size: 12.5px; color: var(--text); margin-bottom: 3px; }
+.scan-check span { font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
+.scan-empty-note { font-size: 11.5px !important; color: var(--text-dim) !important; line-height: 1.6; }
+.scan-empty-note a { color: var(--accent); }
+
+/* Scan target line */
+.scan-target { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.scan-target-name { font-size: 15px; font-weight: 600; color: var(--text); }
+.scan-target-meta { font-size: 12px; color: var(--text-muted); font-family: "SF Mono","Fira Code",monospace; }
+.scan-target-url { font-size: 12px; color: var(--text-dim); font-family: "SF Mono","Fira Code",monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 200px; }
+
+/* Security verdict */
+.verdict {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 16px; align-items: center;
+  background: var(--surface); border: 1px solid var(--border); border-left-width: 4px;
+  border-radius: var(--radius); padding: 16px 18px;
+}
+.verdict-high    { border-color: var(--error);   background: linear-gradient(90deg, rgba(248,81,73,0.12), var(--surface) 60%); }
+.verdict-medium  { border-color: var(--warning-strong); background: linear-gradient(90deg, rgba(227,112,10,0.10), var(--surface) 60%); }
+.verdict-low     { border-color: var(--warning); }
+.verdict-ok      { border-color: var(--success); }
+.verdict-pending, .verdict-none { border-left-color: var(--border-hover); }
+.verdict-grade {
+  width: 64px; height: 64px; border-radius: 12px; border: 2px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 38px; font-weight: 800; line-height: 1; color: var(--text-dim);
+}
+.verdict-title { font-size: 17px; font-weight: 600; color: var(--text); line-height: 1.3; }
+.verdict-sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; line-height: 1.5; }
+.vchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.vchip { font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 10px; background: var(--surface2); color: var(--text-muted); }
+.vchip-high   { background: rgba(248,81,73,0.15);  color: var(--error-text); }
+.vchip-medium { background: rgba(227,112,10,0.15); color: var(--warning-text-medium); }
+.vchip-low    { background: rgba(210,153,34,0.15); color: var(--warning-text-low); }
+.vchip-ok     { background: rgba(63,185,80,0.13);  color: var(--success); }
+.vcoverage { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.vcov {
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 7px 10px; text-align: left; font: inherit; color: inherit;
+}
+.vcov b { display: block; font-size: 11.5px; color: var(--text); font-weight: 600; }
+.vcov span { display: block; font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+.vcov-cta { border-style: dashed; border-color: var(--accent); cursor: pointer; transition: background 0.15s; }
+.vcov-cta b { color: var(--accent); }
+.vcov-cta:hover { background: var(--accent-dim); }
+.vcov-cta:focus-visible, .rtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.verdict-scope { grid-column: 1 / -1; font-size: 10.5px; color: var(--text-dim); }
+
+/* Result tabs (Security / Inspect / Quality / Server) */
+.result-tabs { display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.rtab {
+  padding: 9px 14px; font-size: 13px; font-weight: 500; cursor: pointer; border: none;
+  background: transparent; color: var(--text-muted); border-bottom: 2px solid transparent;
+  margin-bottom: -1px; white-space: nowrap; transition: color 0.15s, border-color 0.15s;
+}
+.rtab:hover { color: var(--text); }
+.rtab.active { color: var(--text); border-bottom-color: var(--accent); }
+.rtab-badge { font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 8px; margin-left: 4px; background: var(--surface2); color: var(--text-muted); }
+.rtab-badge-high { background: rgba(248,81,73,0.18);  color: var(--error-text); }
+.rtab-badge-warn { background: rgba(227,112,10,0.18); color: var(--warning-text-medium); }
+.rtab-badge-ok   { background: rgba(63,185,80,0.15);  color: var(--success); }
+.rtab-actions { margin-left: auto; display: flex; gap: 6px; padding-bottom: 6px; }
+.rpanel { display: none; flex-direction: column; gap: 16px; }
+.rpanel.active { display: flex; }
+
 /* Resource card */
 .resource-card {
   background: var(--surface); border: 1px solid var(--border);
@@ -621,9 +697,10 @@ details summary::-webkit-details-marker { display: none; }
 </head>
 <body>
 <header>
-  <span style="font-size:18px">🔌</span>
-  <h1>MCP Server Tester</h1>
+  <svg class="brand-icon" width="18" height="20" viewBox="0 0 18 20" aria-hidden="true"><path d="M9 1 2 4v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V4z" fill="var(--accent)"/><path d="m5.5 10 2.4 2.4L12.8 7.5" stroke="var(--bg)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <h1>MCP Security Scanner</h1>
   <span class="badge">v0.1</span>
+  <span class="header-scope">Heuristic checks + rug-pull pinning · not a security audit</span>
   <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" aria-label="Toggle dark / light mode" title="Toggle dark / light mode">🌙</button>
 </header>
 
@@ -657,7 +734,7 @@ details summary::-webkit-details-marker { display: none; }
         <div class="auth-fields" id="auth-fields" style="margin-top:10px"></div>
       </div>
 
-      <button class="btn btn-primary" id="connect-btn">Connect &amp; Fetch Tools</button>
+      <button class="btn btn-primary" id="connect-btn">Scan Server</button>
 
       <div class="divider"></div>
 
@@ -781,13 +858,7 @@ details summary::-webkit-details-marker { display: none; }
     </div>
   </aside>
 
-  <main class="main" id="main">
-    <div class="empty-state">
-      <div class="icon">🔍</div>
-      <p>Enter an MCP server URL and click <strong>Connect &amp; Fetch Tools</strong></p>
-      <p style="margin-top:6px;font-size:12px;color:var(--text-dim)">Lists available tools and estimates token consumption per request</p>
-    </div>
-  </main>
+  <main class="main" id="main"></main>
 </div>
 
 <!-- SSO overlay -->
@@ -1157,6 +1228,7 @@ function renderHistory() {
   });
 }
 renderHistory();
+document.getElementById('main').innerHTML = renderEmptyState();
 
 // ── Connect ──────────────────────────────────────────────────────
 document.getElementById('connect-btn').addEventListener('click', handleConnect);
@@ -1183,7 +1255,7 @@ async function handleConnect() {
     showError(e.message || 'Network error');
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Connect & Fetch Tools';
+    btn.textContent = 'Scan Server';
   }
 }
 
@@ -1262,7 +1334,7 @@ async function handleSSOConnect(url, btn, opts = {}) {
       showError(e.message || 'Network error');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Connect & Fetch Tools';
+      btn.textContent = 'Scan Server';
     }
     return;
   }
@@ -1349,7 +1421,7 @@ async function handleSSOConnect(url, btn, opts = {}) {
     }
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Connect & Fetch Tools';
+    btn.textContent = 'Scan Server';
   }
   if (retryDCR)
     await handleSSOConnect(url, btn, { registration: 'dcr', note: 'Retried with DCR: the CIMD login did not complete' });
@@ -1587,15 +1659,37 @@ function renderResults(data, roundtripMs) {
   const ts = data.token_summary;
 
   document.getElementById('main').innerHTML = `
+    <div class="scan-target">
+      <span class="scan-target-name">${escHtml(si.name || 'Unnamed server')}</span>
+      <span class="scan-target-meta">${escHtml(si.version ? 'v' + si.version : '')}</span>
+      <span class="scan-target-url">${escHtml(currentConnection ? currentConnection.url : '')}</span>
+    </div>
+
+    ${renderVerdictSkeleton(currentTools)}
+
+    <div class="result-tabs" role="tablist">
+      <button class="rtab active" data-rtab="security" role="tab" onclick="switchResultTab('security')">Security <span class="rtab-badge${currentTools.length ? '' : ' rtab-badge-ok'}" id="rtab-security-count">${currentTools.length ? '…' : '0'}</span></button>
+      <button class="rtab" data-rtab="inspect" role="tab" onclick="switchResultTab('inspect')">Tools · Resources · Prompts</button>
+      <button class="rtab" data-rtab="quality" role="tab" onclick="switchResultTab('quality')">Quality &amp; Cost</button>
+      <button class="rtab" data-rtab="server" role="tab" onclick="switchResultTab('server')">Server &amp; Protocol</button>
+      <span class="rtab-actions">
+        <button class="btn-sm" id="export-report-md-btn" onclick="exportReport('markdown')" title="Export the scan report as Markdown">Report (Markdown)</button>
+        <button class="btn-sm" id="export-report-json-btn" onclick="exportReport('json')" title="Export the scan report as JSON">Report (JSON)</button>
+      </span>
+    </div>
+
+    <div class="rpanel active" id="rpanel-security">
+    ${currentTools.length ? renderPoisoningCardSkeleton(currentTools)
+      : '<div class="card"><div class="card-title">Tool Poisoning Risk</div><div style="font-size:12px;color:var(--text-dim)">No tools to scan.</div></div>'}
+    </div>
+
+    <div class="rpanel" id="rpanel-server">
     <div class="card">
       <div class="card-header-row">
         <div class="card-title">Server Info</div>
         <div class="card-header-actions">
           <button class="btn-sm" onclick="copyAllTools('claude')" title="Copy all tool definitions in Claude API format">Claude Format</button>
           <button class="btn-sm" onclick="copyAllTools('mcp')" title="Copy all tool definitions in MCP format">MCP Format</button>
-          <span class="card-header-divider"></span>
-          <button class="btn-sm" id="export-report-md-btn" onclick="exportReport('markdown')" title="Export inspection report as Markdown">📄 Markdown</button>
-          <button class="btn-sm" id="export-report-json-btn" onclick="exportReport('json')" title="Export inspection report as JSON">🧾 JSON</button>
         </div>
       </div>
       <div class="info-grid">
@@ -1613,6 +1707,11 @@ function renderResults(data, roundtripMs) {
       </div>
       ${data.fetch_timing ? renderTimingSection(data.fetch_timing, data.fetch_time_ms, roundtripMs) : ''}
     </div>
+    ${renderProtoMessagesCard()}
+    </div>
+
+    <div class="rpanel" id="rpanel-quality">
+    ${renderScoreCard(currentTools)}
 
     <div class="card">
       <div class="card-title">Token Summary</div>
@@ -1641,12 +1740,9 @@ function renderResults(data, roundtripMs) {
       </div>
       ${renderCostCard()}
     </div>
+    </div>
 
-    ${renderScoreCard(currentTools)}
-
-    ${renderPoisoningCardSkeleton(currentTools)}
-
-    <div>
+    <div class="rpanel" id="rpanel-inspect">
       <div class="primitive-tabs">
         <button class="ptab active" data-tab="tools" onclick="switchTab('tools')">
           Tools <span class="ptab-count">(${data.tool_count})</span>
@@ -1691,9 +1787,7 @@ function renderResults(data, roundtripMs) {
         </div>
         <div id="prompts-list"></div>
       </div>
-    </div>
-
-    ${renderProtoMessagesCard()}`;
+    </div>`;
 
   renderToolList(currentTools);
   renderResourceList(currentResources);
@@ -1701,6 +1795,15 @@ function renderResults(data, roundtripMs) {
   updateCostCard();
   _syncCountBtn();
   loadPoisoningCard(currentTools, currentConnection ? currentConnection.url : '');
+}
+
+function switchResultTab(tab) {
+  document.querySelectorAll('.rtab').forEach(b => {
+    const on = b.dataset.rtab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  document.querySelectorAll('.rpanel').forEach(p => p.classList.toggle('active', p.id === `rpanel-${tab}`));
 }
 
 function switchTab(tab) {
@@ -3271,13 +3374,14 @@ async function scanToolPoisoning(tools, serverUrl) {
     [...otherFindings, ...authorityFindings].forEach(f => findings.push({ ...f, tool: t.name }));
   });
 
+  const pinnedBefore = !!(serverUrl && _loadToolSnapshots()[serverUrl]);
   findings.push(...await checkRugPull(tools, serverUrl));
 
   const sevScore = { high: 30, medium: 12, low: 5, info: 0 };
   const deduction = findings.reduce((sum, f) => sum + (sevScore[f.severity] || 0), 0);
   const overall = Math.max(0, 100 - deduction);
 
-  return { overall, findings, toolCount: tools.length };
+  return { overall, findings, toolCount: tools.length, pinnedBefore };
 }
 
 function poisonGrade(v) {
@@ -3293,6 +3397,111 @@ function poisonGrade(v) {
 // SHA-256 rug-pull check resolves. _poisonScanSeq guards against a stale scan (from a
 // previous connect) overwriting a newer one if the user reconnects while one is in flight.
 let _poisonScanSeq = 0;
+
+// ── Empty state ──────────────────────────────────────────────────
+// Called once at page load (before later top-level consts are initialised), so the check list
+// lives inside the function rather than in a module-level const.
+function renderEmptyState() {
+  const checks = [
+    ['Tool poisoning', 'Prompt-injection phrasing, fake <system> tags and authority language hidden in tool definitions'],
+    ['Hidden content', 'Zero-width and bidi Unicode, HTML comments and long encoded blobs that the UI doesn\'t show'],
+    ['Exfiltration hints', 'References to SSH keys, cloud credentials, or sending data to an outside URL'],
+    ['Rug pulls', 'Tool definitions that changed since you last scanned this server, shown as a diff'],
+    ['Deep scan (optional)', 'A semantic review with the Claude API for attacks that no fixed pattern matches'],
+  ];
+  return `<div class="empty-state scan-empty">
+    <svg width="44" height="50" viewBox="0 0 18 20" aria-hidden="true"><path d="M9 1 2 4v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V4z" fill="var(--accent)"/><path d="m5.5 10 2.4 2.4L12.8 7.5" stroke="var(--bg)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h2>Scan an MCP server before your agent trusts it</h2>
+    <p>Enter a server URL and click <strong>Scan Server</strong>.</p>
+    <div class="scan-checks">
+      ${checks.map(([t, d]) => `<div class="scan-check"><b>${escHtml(t)}</b><span>${escHtml(d)}</span></div>`).join('')}
+    </div>
+    <p class="scan-empty-note">Heuristic checks plus an optional LLM review, not a professional security audit.
+      Need a target? <a href="https://github.com/ytkoka/bad-mcp" target="_blank" rel="noopener noreferrer">bad-mcp</a> runs these attacks locally.</p>
+  </div>`;
+}
+
+// ── Security verdict (top of the results) ────────────────────────
+// Filled in by loadPoisoningCard() from the same scan result as the Tool Poisoning card,
+// so the verdict and the findings below it can never disagree.
+function renderVerdictSkeleton(tools) {
+  if (!tools.length) {
+    return `<div class="verdict verdict-none" id="verdict">
+      <div class="verdict-grade">–</div>
+      <div class="verdict-main">
+        <div class="verdict-title">No tools exposed: nothing to scan</div>
+        <div class="verdict-sub">This server lists no tools. Resources and prompts are not scanned for poisoning.</div>
+      </div>
+    </div>`;
+  }
+  return `<div class="verdict verdict-pending" id="verdict">
+    <div class="verdict-grade"><span class="spinner"></span></div>
+    <div class="verdict-main">
+      <div class="verdict-title">Scanning ${tools.length} tool${tools.length !== 1 ? 's' : ''}…</div>
+      <div class="verdict-sub">Heuristic checks and rug-pull comparison</div>
+    </div>
+  </div>`;
+}
+
+function verdictFor(s) {
+  const n = { high: 0, medium: 0, low: 0 };
+  s.findings.forEach(f => { if (f.severity in n) n[f.severity]++; });
+  const nonRugHigh = s.findings.some(f => f.severity === 'high' && f.category !== 'rug-pull');
+  if (nonRugHigh) return { n, tone: 'high',
+    title: 'Do not connect this server to an agent until reviewed',
+    sub: 'High-severity findings: tool definitions contain patterns used to steer the calling model or exfiltrate data through it.' };
+  if (n.high) return { n, tone: 'medium',
+    title: 'Tool definitions changed since your last scan: review the diff',
+    sub: 'A changed definition can be a normal update or a rug pull. The old pin stays until you confirm the change.' };
+  if (n.medium) return { n, tone: 'medium',
+    title: 'Review the findings before connecting',
+    sub: 'Medium-severity patterns were found. They may be benign, but check them before an agent relies on these tools.' };
+  if (n.low) return { n, tone: 'low',
+    title: 'Minor concerns found',
+    sub: 'Only low-severity patterns were found.' };
+  return { n, tone: 'ok',
+    title: 'No issues found by the heuristic scan',
+    sub: 'This does not prove the server is safe: obfuscated or paraphrased attacks can pass heuristics. Run a deep scan for a semantic check.' };
+}
+
+function renderVerdict(s) {
+  const g = poisonGrade(s.overall);
+  const v = verdictFor(s);
+  const flagged = new Set(s.findings.map(f => f.tool));
+  const clean = Math.max(0, s.toolCount - flagged.size);
+  const changed = s.findings.filter(f => f.category === 'rug-pull').length;
+  const chip = (cls, label, count) => count ? `<span class="vchip vchip-${cls}">${label} ${count}</span>` : '';
+  const rugText = !s.pinnedBefore
+    ? 'First scan of this URL: definitions pinned'
+    : changed ? `${changed} definition${changed !== 1 ? 's' : ''} changed since last scan` : 'Matches the pinned definitions';
+  const deep = claudeApiDisabled
+    ? `<div class="vcov"><b>Deep scan</b><span>Disabled on this deployment</span></div>`
+    : `<button class="vcov vcov-cta" onclick="runDeepScanFromVerdict()"><b>Run deep scan →</b><span>Semantic review with the Claude API</span></button>`;
+  return `<div class="verdict verdict-${v.tone}" id="verdict">
+    <div class="verdict-grade" style="color:${g.color};border-color:${g.color}" title="Security score ${s.overall}/100">${g.grade}</div>
+    <div class="verdict-main">
+      <div class="verdict-title">${escHtml(v.title)}</div>
+      <div class="verdict-sub">${escHtml(v.sub)}</div>
+      <div class="vchips">
+        ${chip('high', 'High', v.n.high)}${chip('medium', 'Medium', v.n.medium)}${chip('low', 'Low', v.n.low)}
+        <span class="vchip vchip-ok">${clean} of ${s.toolCount} tool${s.toolCount !== 1 ? 's' : ''} clean</span>
+        <span class="vchip vchip-score">Score ${s.overall}/100</span>
+      </div>
+    </div>
+    <div class="vcoverage">
+      <div class="vcov"><b>Heuristic checks</b><span>6 categories · ${s.toolCount} tool${s.toolCount !== 1 ? 's' : ''}</span></div>
+      <div class="vcov"><b>Rug pull</b><span>${escHtml(rugText)}</span></div>
+      ${deep}
+    </div>
+    <div class="verdict-scope">Heuristic checks plus an optional LLM review, not a professional security audit.</div>
+  </div>`;
+}
+
+function runDeepScanFromVerdict() {
+  switchResultTab('security');
+  const btn = document.getElementById('poison-llm-btn');
+  if (btn && !btn.disabled) { btn.scrollIntoView({ block: 'center' }); runLLMSecurityScan(); }
+}
 
 function renderPoisoningCardSkeleton(tools) {
   if (!tools.length) return '';
@@ -3312,6 +3521,14 @@ async function loadPoisoningCard(tools, serverUrl) {
   const bodyEl = document.getElementById('poison-card-body');
   if (!bodyEl) return; // card no longer in the DOM
   bodyEl.outerHTML = renderPoisoningCardBody(s);
+  const verdictEl = document.getElementById('verdict');
+  if (verdictEl) verdictEl.outerHTML = renderVerdict(s);
+  const badge = document.getElementById('rtab-security-count');
+  if (badge) {
+    badge.textContent = s.findings.length;
+    badge.className = 'rtab-badge ' + (s.findings.some(f => f.severity === 'high') ? 'rtab-badge-high'
+      : s.findings.length ? 'rtab-badge-warn' : 'rtab-badge-ok');
+  }
 }
 
 // Rug-pull findings carry the old/new description+schema needed to render a diff and to
@@ -3505,12 +3722,7 @@ function toggleCompareMode() {
   document.getElementById('sidebar-normal').style.display  = compareActive ? 'none' : 'flex';
   document.getElementById('sidebar-compare').style.display = compareActive ? 'flex' : 'none';
   if (!compareActive && !currentConnection) {
-    document.getElementById('main').innerHTML = `
-      <div class="empty-state">
-        <div class="icon">🔍</div>
-        <p>Enter an MCP server URL and click <strong>Connect &amp; Fetch Tools</strong></p>
-        <p style="margin-top:6px;font-size:12px;color:var(--text-dim)">Lists available tools and estimates token consumption per request</p>
-      </div>`;
+    document.getElementById('main').innerHTML = renderEmptyState();
   }
 }
 

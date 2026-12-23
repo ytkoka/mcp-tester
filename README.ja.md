@@ -183,7 +183,7 @@ remote-mcp-server-tester
 1. **MCP Server URL**(例: `https://api.example.com/mcp`)を入力
 2. **Transport**(Auto / Streamable HTTP / SSE)を選択
 3. **Auth Method** を選択し、必要な認証情報を入力([認証方式](#認証方式)を参照)
-4. **Connect & Fetch Tools** をクリック
+4. **Scan Server** をクリック
 
 接続すると、サーバーから **Tools・Resources・Prompts** を同時に取得します。
 サーバーが対応していないプリミティブについては、単に空の状態が表示されるだけで、エラーにはなりません。
