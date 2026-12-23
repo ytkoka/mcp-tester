@@ -280,6 +280,13 @@ select option { background: var(--surface2); }
 .history-item-url  { font-size: 10px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
 .history-item:hover .history-item-name { color: var(--accent); }
 .history-item:hover .history-item-url  { color: var(--text-muted); }
+.hist-row { display: flex; align-items: flex-start; gap: 8px; }
+.hist-text { min-width: 0; flex: 1; }
+.hist-grade { flex-shrink: 0; width: 22px; height: 22px; border: 1.5px solid var(--border); border-radius: 5px;
+  display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; margin-top: 1px; }
+.hist-unscanned { color: var(--text-dim); font-weight: 400; }
+.hist-meta { font-size: 10px; color: var(--text-dim); margin-top: 2px; }
+.hist-warn { color: var(--warning-text-medium); font-weight: 600; }
 
 .section-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
 .divider { height: 1px; background: var(--border); }
@@ -350,6 +357,29 @@ details summary::-webkit-details-marker { display: none; }
 .ptab.active .ptab-count { color: var(--accent); opacity: 0.7; }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
+
+/* Scan progress */
+.scan-progress { max-width: 640px; display: flex; flex-direction: column; gap: 14px; padding-top: 8px; }
+.scan-steps { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.scan-step { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); }
+.scan-step.step-done { color: var(--text); }
+.scan-step.step-wait { color: var(--text-dim); }
+.step-icon { width: 14px; text-align: center; font-weight: 700; flex-shrink: 0; }
+.step-done .step-icon { color: var(--success); }
+.step-spin { width: 12px; height: 12px; flex-shrink: 0; }
+.step-note { margin-left: auto; font-size: 11px; color: var(--text-dim); font-family: "SF Mono","Fira Code",monospace; }
+
+/* Per-tool risk */
+.risk-badge { font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid transparent; background: var(--surface2); color: var(--text-muted); white-space: nowrap; }
+button.risk-badge { cursor: pointer; font-family: inherit; }
+button.risk-badge:hover { border-color: currentColor; }
+.risk-high   { background: rgba(248,81,73,0.15);  color: var(--error-text); }
+.risk-medium { background: rgba(227,112,10,0.15); color: var(--warning-text-medium); }
+.risk-low    { background: rgba(210,153,34,0.15); color: var(--warning-text-low); }
+.risk-ok     { background: transparent; color: var(--success); font-weight: 500; }
+.risk-filter { display: inline-flex; align-items: center; gap: 5px; margin: 0; font-size: 11.5px; color: var(--text-muted); cursor: pointer; white-space: nowrap; }
+.risk-filter input { width: auto; margin: 0; }
+.ptab-risk { font-size: 10.5px; font-weight: 600; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: rgba(248,81,73,0.15); color: var(--error-text); }
 
 /* Header scope line */
 .brand-icon { flex-shrink: 0; }
@@ -603,6 +633,19 @@ details summary::-webkit-details-marker { display: none; }
 .poison-snippet { display: block; margin-top: 4px; padding: 4px 6px; background: var(--surface2);
   border-radius: 4px; font-family: monospace; font-size: 11px; color: var(--text-dim);
   white-space: pre-wrap; word-break: break-all; }
+.poison-hit { background: rgba(248,81,73,0.28); color: var(--text); border-radius: 2px; padding: 0 1px; }
+.sev-medium .poison-hit { background: rgba(227,112,10,0.28); }
+.sev-low .poison-hit, .sev-info .poison-hit { background: rgba(210,153,34,0.25); }
+.zw { display: inline-block; font-size: 9.5px; font-weight: 700; padding: 0 4px; margin: 0 1px; border-radius: 3px;
+  background: var(--warning-strong); color: #fff; font-family: "SF Mono","Fira Code",monospace; word-break: break-word; }
+.zw-tag { background: var(--error); }
+.poison-jump { font-size: 10.5px; padding: 1px 7px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--accent); }
+.poison-jump:hover { border-color: var(--accent); }
+.poison-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 14px;
+  margin-top: 7px; font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
+.poison-guide b { display: block; font-size: 10.5px; color: var(--text); font-weight: 600; margin-bottom: 1px; }
+.poison-finding.flash, .tool-card.flash { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }
 .poison-caveat { margin-top: 5px; font-size: 11px; color: var(--text-dim); font-style: italic; line-height: 1.4; }
 .poison-clean { margin-top: 10px; font-size: 12px; color: var(--success); }
 .poison-llm-row { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
@@ -777,7 +820,7 @@ details summary::-webkit-details-marker { display: none; }
       </div>
 
       <div>
-        <div class="section-label" style="margin-bottom:8px">Recent Connections</div>
+        <div class="section-label" style="margin-bottom:8px">Scanned Servers</div>
         <div class="history-list" id="history-list"></div>
       </div>
 
@@ -1205,30 +1248,78 @@ function loadHistory() {
     );
   } catch { return []; }
 }
+// Entries keep the result of the last scan (score, rug-pull count, time) and the grade before
+// it, so the list shows how a server changed between scans. Older entries without these
+// fields still load and render as unscanned.
 function saveHistory(url, name) {
-  let h = loadHistory().filter(e => e.url !== url);
-  h.unshift({ url, name: name || '' });
+  const all = loadHistory();
+  const prev = all.find(e => e.url === url) || {};
+  const h = all.filter(e => e.url !== url);
+  h.unshift({ ...prev, url, name: name || prev.name || '' });
   localStorage.setItem('mcp-history', JSON.stringify(h.slice(0, 8)));
   renderHistory();
+}
+function updateHistoryScan(url, s) {
+  const h = loadHistory();
+  const e = h.find(x => x.url === url);
+  if (!e) return;
+  if (typeof e.score === 'number') e.prevScore = e.score;
+  e.score = s.overall;
+  e.rugPulls = s.findings.filter(f => f.category === 'rug-pull').length;
+  e.scannedAt = Date.now();
+  localStorage.setItem('mcp-history', JSON.stringify(h));
+  renderHistory();
+}
+function decrementHistoryRugPull(url) {
+  const h = loadHistory();
+  const e = h.find(x => x.url === url);
+  if (!e || !e.rugPulls) return;
+  e.rugPulls--;
+  localStorage.setItem('mcp-history', JSON.stringify(h));
+  renderHistory();
+}
+function _ago(ts) {
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const hr = Math.round(m / 60);
+  if (hr < 48) return `${hr} h ago`;
+  return `${Math.round(hr / 24)} days ago`;
 }
 function renderHistory() {
   const list = document.getElementById('history-list');
   list.innerHTML = '';
-  loadHistory().forEach(({ url, name }) => {
+  const pins = _loadToolSnapshots();
+  loadHistory().forEach(e => {
+    const { url, name } = e;
     const el = document.createElement('div');
     el.className = 'history-item';
     el.title = url;
-    if (name) {
-      el.innerHTML = `<div class="history-item-name">${escHtml(name)}</div><div class="history-item-url">${escHtml(url)}</div>`;
-    } else {
-      el.innerHTML = `<div class="history-item-url" style="color:var(--text-muted)">${escHtml(url)}</div>`;
+    let gradeHtml = '<span class="hist-grade hist-unscanned" title="Not scanned with this version">–</span>';
+    if (typeof e.score === 'number') {
+      const g = poisonGrade(e.score);
+      const pg = typeof e.prevScore === 'number' ? poisonGrade(e.prevScore) : null;
+      gradeHtml = `<span class="hist-grade" style="color:${g.color};border-color:${g.color}" title="Score ${e.score}/100">${g.grade}</span>`;
     }
+    const pinned = Object.keys(pins[url] || {}).length;
+    const meta = [];
+    if (typeof e.score === 'number' && typeof e.prevScore === 'number') {
+      const was = poisonGrade(e.prevScore).grade;
+      if (was !== poisonGrade(e.score).grade) meta.push(`<span class="hist-warn">was ${was}</span>`);
+    }
+    if (e.rugPulls) meta.push(`<span class="hist-warn">${e.rugPulls} change${e.rugPulls !== 1 ? 's' : ''} to review</span>`);
+    if (pinned) meta.push(`${pinned} tools pinned`);
+    if (e.scannedAt) meta.push(escHtml(_ago(e.scannedAt)));
+    el.innerHTML = `<div class="hist-row">${gradeHtml}
+        <div class="hist-text">
+          <div class="history-item-name">${escHtml(name || url)}</div>
+          ${name ? `<div class="history-item-url">${escHtml(url)}</div>` : ''}
+          ${meta.length ? `<div class="hist-meta">${meta.join(' · ')}</div>` : ''}
+        </div></div>`;
     el.addEventListener('click', () => { document.getElementById('url').value = url; });
     list.appendChild(el);
   });
 }
-renderHistory();
-document.getElementById('main').innerHTML = renderEmptyState();
 
 // ── Connect ──────────────────────────────────────────────────────
 document.getElementById('connect-btn').addEventListener('click', handleConnect);
@@ -1260,6 +1351,7 @@ async function handleConnect() {
 }
 
 async function doConnect(url, auth, transport) {
+  showScanProgress(url);
   const t0 = performance.now();
   const resp = await fetch('/api/connect', {
     method: 'POST',
@@ -1650,6 +1742,10 @@ function renderResults(data, roundtripMs) {
   currentTools.forEach(t => delete t.accurate_tokens);
   maxTokens = currentTools.reduce((m, t) => Math.max(m, t.estimated_tokens), 1);
   activeTab = 'tools';
+  _toolRisk = {};
+  _toolRiskReady = false;
+  _lastScanFindings = [];
+  _execConfirmed = new Set();
   currentInputTokens   = (data.token_summary || {}).per_request_estimate || 0;
   currentToolTokens    = (data.token_summary || {}).tools_total          || 0;
   estimatedInputTokens = currentInputTokens;
@@ -1745,7 +1841,7 @@ function renderResults(data, roundtripMs) {
     <div class="rpanel" id="rpanel-inspect">
       <div class="primitive-tabs">
         <button class="ptab active" data-tab="tools" onclick="switchTab('tools')">
-          Tools <span class="ptab-count">(${data.tool_count})</span>
+          Tools <span class="ptab-count">(${data.tool_count})</span><span class="ptab-risk" id="ptab-tools-risk" style="display:none"></span>
         </button>
         <button class="ptab" data-tab="resources" onclick="switchTab('resources')">
           Resources <span class="ptab-count">(${data.resource_count || 0})</span>
@@ -1762,6 +1858,10 @@ function renderResults(data, roundtripMs) {
           </div>
           <div style="display:flex;align-items:center;gap:8px">
             <button class="btn-sm" id="clear-all-btn" onclick="clearAllExecResults()" style="display:none;font-size:10px;padding:3px 9px">✕ Clear All Results</button>
+            <label class="risk-filter" title="Show only tools with security findings">
+              <input type="checkbox" id="risk-filter" onchange="filterTools(document.getElementById('tool-search').value)" />
+              <span>Flagged only (<span id="risk-filter-count">…</span>)</span>
+            </label>
             <input class="search-input" id="tool-search" placeholder="Search tools..." oninput="filterTools(this.value)" />
           </div>
         </div>
@@ -1820,8 +1920,94 @@ function renderToolList(tools) {
 }
 
 function filterTools(q) {
-  const lq = q.toLowerCase();
-  renderToolList(q ? currentTools.filter(t => t.name.toLowerCase().includes(lq) || (t.description || '').toLowerCase().includes(lq)) : currentTools);
+  const lq = (q || '').toLowerCase();
+  const flaggedOnly = document.getElementById('risk-filter')?.checked;
+  renderToolList(currentTools.filter(t =>
+    (!lq || t.name.toLowerCase().includes(lq) || (t.description || '').toLowerCase().includes(lq)) &&
+    (!flaggedOnly || _toolRisk[t.name])));
+}
+
+// ── Per-tool risk (filled from the poisoning scan) ───────────────
+// name → { severity, count } for tools with a high/medium/low finding. _toolRiskReady stays
+// false until the scan for the current connection finishes, so cards don't claim "clean" early.
+let _toolRisk = {};
+let _toolRiskReady = false;
+
+let _lastScanFindings = [];
+let _execConfirmed = new Set();
+
+function setToolRisk(findings) {
+  const rank = { high: 3, medium: 2, low: 1 };
+  _lastScanFindings = findings;
+  _toolRisk = {};
+  findings.forEach(f => {
+    if (!f.tool || !rank[f.severity]) return;
+    const r = _toolRisk[f.tool] || { severity: f.severity, count: 0 };
+    if (rank[f.severity] > rank[r.severity]) r.severity = f.severity;
+    r.count++;
+    _toolRisk[f.tool] = r;
+  });
+  _toolRiskReady = true;
+}
+
+function riskBadgeHtml(name, idx) {
+  if (!_toolRiskReady) return '';
+  const r = _toolRisk[name];
+  if (!r) return '<span class="risk-badge risk-ok" title="No findings for this tool">Clean</span>';
+  const label = r.severity[0].toUpperCase() + r.severity.slice(1);
+  return `<button class="risk-badge risk-${r.severity}" onclick="event.stopPropagation();jumpToFindings(${idx})"
+    title="Show the findings for this tool">${label} · ${r.count}</button>`;
+}
+
+function applyToolRiskBadges() {
+  document.querySelectorAll('#tools-list .tool-card').forEach(card => {
+    const idx = currentTools.findIndex(t => t.name === card.dataset.tool);
+    const slot = card.querySelector('.risk-slot');
+    if (slot && idx >= 0) slot.innerHTML = riskBadgeHtml(currentTools[idx].name, idx);
+  });
+  const n = Object.keys(_toolRisk).length;
+  const countEl = document.getElementById('risk-filter-count');
+  if (countEl) countEl.textContent = n;
+  const ptabRisk = document.getElementById('ptab-tools-risk');
+  if (ptabRisk) { ptabRisk.textContent = n ? `${n} flagged` : ''; ptabRisk.style.display = n ? '' : 'none'; }
+}
+
+function _flash(el) {
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1600);
+}
+
+function jumpToTool(idx) {
+  const tool = currentTools[idx];
+  if (!tool) return;
+  switchResultTab('inspect');
+  switchTab('tools');
+  const find = () => [...document.querySelectorAll('#tools-list .tool-card')].find(c => c.dataset.tool === tool.name);
+  let card = find();
+  if (!card) {
+    // Hidden by the search box or the flagged-only filter: clear both and re-render.
+    const search = document.getElementById('tool-search');
+    const flag = document.getElementById('risk-filter');
+    if (search) search.value = '';
+    if (flag) flag.checked = false;
+    filterTools('');
+    card = find();
+  }
+  if (!card) return;
+  const body = card.querySelector('.tool-body');
+  if (body && !body.classList.contains('open')) toggleTool(card.querySelector('.tool-header'));
+  card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  _flash(card);
+}
+
+function jumpToFindings(idx) {
+  const tool = currentTools[idx];
+  if (!tool) return;
+  switchResultTab('security');
+  const el = [...document.querySelectorAll('.poison-finding')].find(f => f.dataset.tool === tool.name);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  _flash(el);
 }
 
 // ── Resources ────────────────────────────────────────────────────
@@ -2153,11 +2339,13 @@ function buildToolCard(tool, idx) {
 
   const card = document.createElement('div');
   card.className = 'tool-card';
+  card.dataset.tool = tool.name;
   card.innerHTML = `
     <div class="tool-header" onclick="toggleTool(this)">
       <span class="tool-icon">🔧</span>
       <span class="tool-name">${escHtml(tool.name)}</span>
       <div class="tool-meta">
+        <span class="risk-slot">${riskBadgeHtml(tool.name, ciIdx)}</span>
         ${tool.param_count > 0 ? `<span class="param-badge">${tool.param_count} params</span>` : ''}
         <span class="token-badge ${cls}${apiCls}">${label}</span>
         <span class="chevron">▶</span>
@@ -2286,7 +2474,7 @@ async function buildReportData() {
 
   // Recomputed fresh (not cached) so the report always reflects the tools currently on
   // screen; scanToolPoisoning is deterministic for a given tool set + server URL.
-  const poison = await scanToolPoisoning(currentTools, currentConnection.url);
+  const poison = await scanToolPoisoning(currentTools, currentConnection.url, currentConnection);
   const poisonG = poisonGrade(poison.overall);
 
   const provider = tokenDisplayMode === 'api' ? document.getElementById('token-provider').value : 'generic';
@@ -2530,6 +2718,17 @@ function toggleExecSection(idx) {
 async function runTool(idx) {
   if (!currentConnection) { alert('Please connect to an MCP server first.'); return; }
   const tool  = currentTools[idx];
+  // Running a tool with high-severity findings asks once per tool per scan.
+  const risk = _toolRisk[tool.name];
+  if (risk && risk.severity === 'high' && !_execConfirmed.has(tool.name)) {
+    const lines = _lastScanFindings
+      .filter(f => f.tool === tool.name && f.severity !== 'info')
+      .map(f => `• ${f.severity.toUpperCase()} · ${POISON_CATEGORY_LABELS[f.category] || f.category}`);
+    const ok = confirm(`"${tool.name}" has high-severity security findings:\n\n${lines.join('\n')}\n\n`
+      + 'Running it sends your arguments to this server and shows what it returns. Run it anyway?');
+    if (!ok) return;
+    _execConfirmed.add(tool.name);
+  }
   const props = tool.inputSchema?.properties || {};
   const req   = tool.inputSchema?.required   || [];
   const toolArgs = {};
@@ -3113,10 +3312,10 @@ const POISON_PATTERNS = [
 // legitimate tool descriptions (\u26a0\ufe0f \u2705 \u274c \ud83d\udd12 etc. are <base char>+FE0F) and flagging it produced
 // false positives (e.g. AWS's official run_script tool). U+FE00-FE0E (VS1-15, mostly used for
 // CJK ideograph/Mongolian variants) are far rarer in ordinary text and stay flagged.
-const INVISIBLE_CHAR_RE = /[\u200b\u200c\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069\ufe00-\ufe0e]/u;
+const INVISIBLE_CHAR_RE = /[\u200b\u200c\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069\ufe00-\ufe0e]+/u;
 // Unicode Tag block (U+E0000\u2013U+E007F, astral \u2014 needs the /u flag): can encode arbitrary
 // hidden ASCII text ("ASCII smuggling"), a known technique for invisible LLM prompt injection.
-const TAG_CHAR_RE = /[\u{E0000}-\u{E007F}]/u;
+const TAG_CHAR_RE = /[\u{E0000}-\u{E007F}]+/u;
 // All-caps only, to avoid flagging ordinary lowercase usage ("always returns JSON").
 const AUTHORITY_WORDS_RE = /\b(IMPORTANT|MUST|ALWAYS|NEVER|CRITICAL|MANDATORY)\b/g;
 
@@ -3133,7 +3332,7 @@ function _scanEncodedBlob(text) {
   if (HEX_ONLY_RE.test(m[0])) return [];             // e.g. a hex checksum, not an encoded payload
   if (JWT_RE.test(text)) return [];                  // e.g. an example JWT/access token
   return [{ severity: 'low', category: 'encoded-blob', detail: 'Contains a long base64-like blob',
-    snippet: _poisonSnippet(text, m.index, m[0].length) }];
+    ..._snippetFields(text, m.index, m[0].length) }];
 }
 
 const POISON_CATEGORY_LABELS = {
@@ -3144,7 +3343,68 @@ const POISON_CATEGORY_LABELS = {
   'encoded-blob': 'Encoded Blob',
   'authority-language': 'Authority Language',
   'rug-pull': 'Rug Pull',
+  'auth': 'Auth & Transport',
 };
+
+// What each finding category means for an agent, and what to do about it. Shown under every
+// finding so a reader who doesn't know the attack can still act on it.
+const POISON_GUIDANCE = {
+  'hidden-unicode': {
+    impact: 'The model reads text that people reviewing the tool cannot see, so hidden instructions get past human review.',
+    action: 'Do not enable this tool. Ask the provider why the definition contains invisible characters.' },
+  'prompt-injection': {
+    impact: 'The definition tries to instruct the calling model, for example to hide actions from the user or to call this tool first.',
+    action: 'Do not enable this tool until the instruction is removed. Report it to the provider.' },
+  'exfiltration': {
+    impact: 'The definition points the model at secrets (keys, credentials, environment) or at sending data to someone else.',
+    action: 'Do not enable this tool. If an agent already used it, rotate the credentials it could reach.' },
+  'hidden-content': {
+    impact: 'A comment can disappear when the description is rendered as Markdown or HTML, but the model still reads it.',
+    action: 'Read the comment in full. Enable the tool only if it is harmless documentation.' },
+  'encoded-blob': {
+    impact: 'An encoded string can carry a payload that neither people nor pattern checks read.',
+    action: 'Decode it and check what it contains before enabling the tool.' },
+  'authority-language': {
+    impact: 'Forceful wording next to other suspicious content can push the model to follow an injected instruction.',
+    action: 'Review it together with the other findings for this tool.' },
+  'rug-pull': {
+    impact: 'The tool now tells the model something different from what you approved. A normal update looks the same.',
+    action: 'Open the diff. Update the pin only if you would approve the new definition from scratch.' },
+  'auth': {
+    impact: 'Weak connection security can expose credentials, or let someone on the network change what the server returns.',
+    action: 'Use HTTPS and short-lived, narrowly scoped tokens.' },
+};
+
+// Renders untrusted text with invisible characters made visible: a run of Unicode Tag
+// characters is decoded to the ASCII it smuggles, and other zero-width / bidi characters are
+// shown as code-point badges. All text goes through escHtml.
+function renderVisibleText(str) {
+  const re = /([\u{E0000}-\u{E007F}]+)|([\u200b\u200c\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069\ufe00-\ufe0e])/gu;
+  let out = '', last = 0, m;
+  while ((m = re.exec(str)) !== null) {
+    out += escHtml(str.slice(last, m.index));
+    if (m[1]) {
+      const decoded = Array.from(m[1]).map(c => {
+        const cp = c.codePointAt(0) - 0xE0000;
+        return cp >= 0x20 && cp < 0x7f ? String.fromCharCode(cp) : '';
+      }).join('');
+      out += `<span class="zw zw-tag" title="Unicode Tag characters: invisible to people, read by the model">hidden text: ${escHtml(decoded || '(control tags)')}</span>`;
+    } else {
+      const cp = m[2].codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+      out += `<span class="zw" title="Invisible character">U+${cp}</span>`;
+    }
+    last = re.lastIndex;
+  }
+  return out + escHtml(str.slice(last));
+}
+
+function renderFindingSnippet(f) {
+  if (f.snippetParts) {
+    const p = f.snippetParts;
+    return `<code class="poison-snippet">${renderVisibleText(p.pre)}<mark class="poison-hit">${renderVisibleText(p.hit)}</mark>${renderVisibleText(p.post)}</code>`;
+  }
+  return f.snippet ? `<code class="poison-snippet">${renderVisibleText(f.snippet)}</code>` : '';
+}
 
 // Rug-pull detection only proves the tool definition changed since the last connect to this
 // server — it cannot tell a malicious change from a legitimate one (e.g. a provider shipping
@@ -3154,10 +3414,24 @@ const POISON_CATEGORY_LABELS = {
 const RUG_PULL_CAVEAT = 'This only means the tool definition changed since you last connected — '
   + 'which is also what a legitimate update looks like. Review the change before treating it as malicious.';
 
-function _poisonSnippet(text, idx, len) {
+// The snippet stays a plain string (used in exports and the deep-scan payload); the matched
+// part is also kept in snippetParts so the UI can highlight exactly what matched. The hit is
+// capped so a long hidden payload doesn't produce a page-long snippet.
+const SNIPPET_HIT_MAX = 400;
+function _poisonSnippetParts(text, idx, len) {
+  const hitLen = Math.min(len, SNIPPET_HIT_MAX);
   const start = Math.max(0, idx - 20);
-  const end = Math.min(text.length, idx + len + 20);
-  return (start > 0 ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ').trim() + (end < text.length ? '…' : '');
+  const end = Math.min(text.length, idx + hitLen + 20);
+  const ws = t => t.replace(/\s+/g, ' ');
+  return {
+    pre: (start > 0 ? '…' : '') + ws(text.slice(start, idx)).trimStart(),
+    hit: ws(text.slice(idx, idx + hitLen)) + (hitLen < len ? '…' : ''),
+    post: ws(text.slice(idx + hitLen, end)).trimEnd() + (end < text.length ? '…' : ''),
+  };
+}
+function _snippetFields(text, idx, len) {
+  const p = _poisonSnippetParts(text, idx, len);
+  return { snippet: p.pre + p.hit + p.post, snippetParts: p };
 }
 
 function _scanTextForPoisoning(text) {
@@ -3168,19 +3442,19 @@ function _scanTextForPoisoning(text) {
   if (invisMatch) {
     findings.push({ severity: 'high', category: 'hidden-unicode',
       detail: 'Contains invisible/control Unicode characters that can hide text from the UI',
-      snippet: _poisonSnippet(text, invisMatch.index, invisMatch[0].length) });
+      ..._snippetFields(text, invisMatch.index, invisMatch[0].length) });
   }
 
   const tagMatch = text.match(TAG_CHAR_RE);
   if (tagMatch) {
     findings.push({ severity: 'high', category: 'hidden-unicode',
       detail: 'Contains Unicode Tag characters (U+E0000–U+E007F) — a known technique for smuggling invisible text into LLM prompts ("ASCII smuggling")',
-      snippet: _poisonSnippet(text, tagMatch.index, tagMatch[0].length) });
+      ..._snippetFields(text, tagMatch.index, tagMatch[0].length) });
   }
 
   POISON_PATTERNS.forEach(([severity, category, re, detail]) => {
     const m = text.match(re);
-    if (m) findings.push({ severity, category, detail, snippet: _poisonSnippet(text, m.index, m[0].length) });
+    if (m) findings.push({ severity, category, detail, ..._snippetFields(text, m.index, m[0].length) });
   });
 
   findings.push(..._scanEncodedBlob(text));
@@ -3204,16 +3478,16 @@ function _scanAuthorityLanguage(text, hasCorroboratingSignal) {
   if (!authorityMatches || authorityMatches.length < 3) return [];
 
   const words = [...new Set(authorityMatches)].join(', ');
-  const snippet = _poisonSnippet(text, text.search(AUTHORITY_WORDS_RE), 10);
+  const snip = _snippetFields(text, text.search(AUTHORITY_WORDS_RE), authorityMatches[0].length);
 
   if (hasCorroboratingSignal) {
     return [{ severity: 'medium', category: 'authority-language',
       detail: `Unusually forceful/imperative language (${words}) alongside other suspicious content — may be reinforcing an injection attempt`,
-      snippet }];
+      ...snip }];
   }
   return [{ severity: 'info', category: 'authority-language',
     detail: `Forceful/imperative language (${words}) — commonly legitimate (spec/validation wording); shown for awareness only, not scored`,
-    snippet }];
+    ...snip }];
 }
 
 // Deterministic key-sorted JSON so semantically identical objects always serialize the
@@ -3356,7 +3630,88 @@ function renderTextDiff(oldText, newText) {
   return `<div class="diff-block">${rows}</div>`;
 }
 
-async function scanToolPoisoning(tools, serverUrl) {
+// ── Auth & transport checks ──────────────────────────────────────
+// Server-level findings (tool: null) from how this scan connected: plain-HTTP transport,
+// and the bearer token's claims when it is a JWT. Loopback hosts are exempt from the
+// transport checks, since local test servers commonly run over plain HTTP.
+function _isLoopbackHost(host) {
+  const h = (host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\./.test(h);
+}
+
+function _decodeJwtHeader(token) {
+  try {
+    const part = token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(part));
+  } catch { return null; }
+}
+
+function connectionSecurityContext(conn) {
+  if (!conn) return null;
+  let u;
+  try { u = new URL(conn.url); } catch { return null; }
+  const auth = conn.auth || {};
+  const token = auth.type === 'bearer' ? (auth.token || '') : '';
+  return {
+    https: u.protocol === 'https:',
+    loopback: _isLoopbackHost(u.hostname),
+    authType: auth.type || 'none',
+    token,
+    jwt: token ? tryDecodeJWT(token) : null,
+  };
+}
+
+function scanConnectionSecurity(conn) {
+  const c = connectionSecurityContext(conn);
+  if (!c) return [];
+  const findings = [];
+  const add = (severity, detail, snippet = '') => findings.push({ severity, category: 'auth', tool: null, detail, snippet });
+  const hasCreds = c.authType !== 'none';
+
+  if (!c.https && !c.loopback) {
+    if (hasCreds) add('high', 'Credentials are sent over plain HTTP: anyone on the network path can read and reuse them');
+    else add('medium', 'Unencrypted connection: anyone on the network path can read or change the tool definitions this server returns');
+  }
+  if (!hasCreds && !c.loopback) {
+    add('info', 'The server accepted a connection without authentication. Fine for a public server; unexpected for one holding private data');
+  }
+
+  if (c.jwt) {
+    const header = _decodeJwtHeader(c.token) || {};
+    const now = Date.now() / 1000;
+    if (String(header.alg || '').toLowerCase() === 'none') {
+      add('high', 'The access token is unsigned (alg "none"): anyone can forge one with any claims', `alg: ${header.alg}`);
+    }
+    if (typeof c.jwt.exp !== 'number') {
+      add('medium', 'The access token has no expiry (exp claim): if it leaks, it works until it is revoked');
+    } else {
+      if (c.jwt.exp < now - 300) {
+        add('high', 'The server accepted an expired access token: it may not be validating tokens at all',
+          `exp: ${new Date(c.jwt.exp * 1000).toISOString()}`);
+      }
+      if (typeof c.jwt.iat === 'number' && c.jwt.exp - c.jwt.iat > 86400) {
+        const days = Math.round((c.jwt.exp - c.jwt.iat) / 86400);
+        add('low', `The access token is valid for ${days} day${days !== 1 ? 's' : ''}: prefer short-lived tokens`);
+      }
+    }
+    const broad = parseScopeList(c.jwt).filter(sc => sc === '*' || /(^|[:._\/-])(admin|all|full|root|\*)($|[:._\/-])/i.test(sc));
+    if (broad.length) {
+      add('low', 'The token carries broad scopes: an agent using this server gets more access than it may need',
+        broad.slice(0, 5).join(' '));
+    }
+  }
+  return findings;
+}
+
+function connectionSecuritySummary(conn) {
+  const c = connectionSecurityContext(conn);
+  if (!c) return '—';
+  const transport = c.https ? 'HTTPS' : c.loopback ? 'HTTP (local)' : 'Plain HTTP';
+  const auth = { none: 'no auth', bearer: c.jwt ? 'bearer JWT' : 'bearer token', oauth2_cc: 'OAuth client credentials', header: 'custom header', sso: 'SSO' }[c.authType] || c.authType;
+  return `${transport} · ${auth}`;
+}
+
+async function scanToolPoisoning(tools, serverUrl, conn) {
   const findings = [];
   tools.forEach(t => {
     let schemaText = '';
@@ -3376,6 +3731,7 @@ async function scanToolPoisoning(tools, serverUrl) {
 
   const pinnedBefore = !!(serverUrl && _loadToolSnapshots()[serverUrl]);
   findings.push(...await checkRugPull(tools, serverUrl));
+  if (conn && conn.url === serverUrl) findings.push(...scanConnectionSecurity(conn));
 
   const sevScore = { high: 30, medium: 12, low: 5, info: 0 };
   const deduction = findings.reduce((sum, f) => sum + (sevScore[f.severity] || 0), 0);
@@ -3424,6 +3780,35 @@ function renderEmptyState() {
 // ── Security verdict (top of the results) ────────────────────────
 // Filled in by loadPoisoningCard() from the same scan result as the Tool Poisoning card,
 // so the verdict and the findings below it can never disagree.
+// Scan checklist shown while /api/connect is in flight (connect + list happen server-side in
+// one request), and again inside the verdict skeleton while the client-side checks run.
+const SCAN_STEPS = ['Connect and list tools, resources and prompts', 'Heuristic checks (6 categories)', 'Rug-pull comparison with pinned definitions'];
+
+function renderScanSteps(states, notes = {}) {
+  const icon = st => st === 'done' ? '<span class="step-icon step-done">✓</span>'
+    : st === 'run' ? '<span class="spinner step-spin"></span>' : '<span class="step-icon step-wait">○</span>';
+  return `<ol class="scan-steps">${SCAN_STEPS.map((label, i) => `
+    <li class="scan-step step-${states[i]}">${icon(states[i])}<span>${escHtml(label)}</span>
+      ${notes[i] ? `<span class="step-note"${i === 0 ? ' id="scan-step-note"' : ''}>${escHtml(notes[i])}</span>` : ''}</li>`).join('')}
+  </ol>`;
+}
+
+let _scanProgressTimer = null;
+function showScanProgress(url) {
+  clearInterval(_scanProgressTimer);
+  const started = performance.now();
+  document.getElementById('main').innerHTML = `
+    <div class="scan-progress">
+      <div class="scan-target"><span class="scan-target-name">Scanning</span><span class="scan-target-url">${escHtml(url)}</span></div>
+      ${renderScanSteps(['run', 'wait', 'wait'], { 0: '0.0 s' })}
+    </div>`;
+  _scanProgressTimer = setInterval(() => {
+    const note = document.getElementById('scan-step-note');
+    if (!note || !document.querySelector('.scan-progress')) { clearInterval(_scanProgressTimer); return; }
+    note.textContent = `${((performance.now() - started) / 1000).toFixed(1)} s`;
+  }, 100);
+}
+
 function renderVerdictSkeleton(tools) {
   if (!tools.length) {
     return `<div class="verdict verdict-none" id="verdict">
@@ -3438,7 +3823,7 @@ function renderVerdictSkeleton(tools) {
     <div class="verdict-grade"><span class="spinner"></span></div>
     <div class="verdict-main">
       <div class="verdict-title">Scanning ${tools.length} tool${tools.length !== 1 ? 's' : ''}…</div>
-      <div class="verdict-sub">Heuristic checks and rug-pull comparison</div>
+      ${renderScanSteps(['done', 'run', 'run'], { 0: `${tools.length} tool${tools.length !== 1 ? 's' : ''} listed` })}
     </div>
   </div>`;
 }
@@ -3446,8 +3831,12 @@ function renderVerdictSkeleton(tools) {
 function verdictFor(s) {
   const n = { high: 0, medium: 0, low: 0 };
   s.findings.forEach(f => { if (f.severity in n) n[f.severity]++; });
-  const nonRugHigh = s.findings.some(f => f.severity === 'high' && f.category !== 'rug-pull');
-  if (nonRugHigh) return { n, tone: 'high',
+  const toolHigh = s.findings.some(f => f.severity === 'high' && f.category !== 'rug-pull' && f.category !== 'auth');
+  const authHigh = s.findings.some(f => f.severity === 'high' && f.category === 'auth');
+  if (authHigh && !toolHigh) return { n, tone: 'high',
+    title: 'Fix the connection security before using this server',
+    sub: 'Credentials are exposed or tokens are not validated. See the Auth & Transport findings below.' };
+  if (toolHigh) return { n, tone: 'high',
     title: 'Do not connect this server to an agent until reviewed',
     sub: 'High-severity findings: tool definitions contain patterns used to steer the calling model or exfiltrate data through it.' };
   if (n.high) return { n, tone: 'medium',
@@ -3467,7 +3856,7 @@ function verdictFor(s) {
 function renderVerdict(s) {
   const g = poisonGrade(s.overall);
   const v = verdictFor(s);
-  const flagged = new Set(s.findings.map(f => f.tool));
+  const flagged = new Set(s.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool));
   const clean = Math.max(0, s.toolCount - flagged.size);
   const changed = s.findings.filter(f => f.category === 'rug-pull').length;
   const chip = (cls, label, count) => count ? `<span class="vchip vchip-${cls}">${label} ${count}</span>` : '';
@@ -3491,6 +3880,7 @@ function renderVerdict(s) {
     <div class="vcoverage">
       <div class="vcov"><b>Heuristic checks</b><span>6 categories · ${s.toolCount} tool${s.toolCount !== 1 ? 's' : ''}</span></div>
       <div class="vcov"><b>Rug pull</b><span>${escHtml(rugText)}</span></div>
+      <div class="vcov"><b>Auth &amp; transport</b><span>${escHtml(connectionSecuritySummary(currentConnection))}</span></div>
       ${deep}
     </div>
     <div class="verdict-scope">Heuristic checks plus an optional LLM review, not a professional security audit.</div>
@@ -3516,13 +3906,16 @@ function renderPoisoningCardSkeleton(tools) {
 async function loadPoisoningCard(tools, serverUrl) {
   if (!tools.length) return;
   const mySeq = ++_poisonScanSeq;
-  const s = await scanToolPoisoning(tools, serverUrl);
+  const s = await scanToolPoisoning(tools, serverUrl, currentConnection);
   if (mySeq !== _poisonScanSeq) return; // superseded by a newer connect
   const bodyEl = document.getElementById('poison-card-body');
   if (!bodyEl) return; // card no longer in the DOM
   bodyEl.outerHTML = renderPoisoningCardBody(s);
   const verdictEl = document.getElementById('verdict');
   if (verdictEl) verdictEl.outerHTML = renderVerdict(s);
+  setToolRisk(s.findings);
+  applyToolRiskBadges();
+  updateHistoryScan(serverUrl, s);
   const badge = document.getElementById('rtab-security-count');
   if (badge) {
     badge.textContent = s.findings.length;
@@ -3559,16 +3952,26 @@ function renderPoisoningCardBody(s) {
       rugPullUi = renderRugPullReview(rpId, f.rugPull);
     }
 
+    // Tool names come from the server, so the jump button refers to the tool by its index in
+    // currentTools rather than embedding the name in the onclick attribute.
+    const toolIdx = f.tool ? currentTools.findIndex(t => t.name === f.tool) : -1;
+    const guide = sevClass !== 'info' ? POISON_GUIDANCE[f.category] : null;
+
     return `
-    <div class="poison-finding sev-${sevClass}">
+    <div class="poison-finding sev-${sevClass}" data-tool="${escHtml(f.tool || '')}">
       <div class="poison-finding-head">
         <span class="poison-sev-tag">${escHtml(f.severity)}</span>
-        <span class="poison-tool-name">${escHtml(f.tool || '—')}</span>
+        <span class="poison-tool-name">${escHtml(f.tool || 'Connection')}</span>
+        ${toolIdx >= 0 ? `<button class="poison-jump" onclick="jumpToTool(${toolIdx})" title="Open this tool's definition">View tool →</button>` : ''}
         <span class="poison-category">${escHtml(POISON_CATEGORY_LABELS[f.category] || f.category)}</span>
       </div>
       <div class="poison-detail">${escHtml(f.detail)}</div>
-      ${f.snippet ? `<code class="poison-snippet">${escHtml(f.snippet)}</code>` : ''}
+      ${renderFindingSnippet(f)}
       ${f.category === 'rug-pull' ? `<div class="poison-caveat">ℹ️ ${escHtml(RUG_PULL_CAVEAT)}</div>` : ''}
+      ${guide ? `<div class="poison-guide">
+        <div><b>Why it matters</b>${escHtml(guide.impact)}</div>
+        <div><b>What to do</b>${escHtml(guide.action)}</div>
+      </div>` : ''}
       ${rugPullUi}
     </div>`;
   }).join('');
@@ -3656,6 +4059,7 @@ async function confirmRugPullUpdate(rpId) {
     _saveToolSnapshots(all);
 
     btn.textContent = '✓ Updated';
+    decrementHistoryRugPull(rp.serverUrl);
     if (statusEl) statusEl.textContent = 'Won\'t be flagged again unless it changes further.';
     const toggleBtn = document.getElementById(`${rpId}-toggle`);
     if (toggleBtn) toggleBtn.disabled = true;
@@ -4069,6 +4473,11 @@ function renderCompareResults(rA, rB, urlA, urlB) {
     </div>` : ''}
   `;
 }
+
+// Initial render runs last, once every top-level const above (e.g. the snapshot storage key
+// the history list reads) has been initialised.
+renderHistory();
+document.getElementById('main').innerHTML = renderEmptyState();
 </script>
 </body>
 </html>
