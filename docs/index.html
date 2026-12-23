@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MCP Server Tester</title>
-<meta name="description" content="A web-based inspector for Model Context Protocol servers: browse tools, resources and prompts, estimate token cost, grade tool definitions A–F, and scan for tool-poisoning risk." />
-<meta property="og:title" content="MCP Server Tester" />
-<meta property="og:description" content="Connect to any MCP server. Inspect it, score it, secure it." />
+<title>MCP Security Scanner</title>
+<meta name="description" content="A security scanner and inspector for remote Model Context Protocol servers: detect tool poisoning, rug pulls and hidden prompt injection, then inspect tools, resources and prompts, token cost and definition quality." />
+<meta property="og:title" content="MCP Security Scanner" />
+<meta property="og:description" content="Scan any MCP server for tool poisoning, rug pulls and hidden prompt injection before your agent trusts it." />
 <meta property="og:image" content="https://ytkoka.github.io/mcp-tester/mcp-server-tester2.png" />
 <meta property="og:type" content="website" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='4' fill='%230e211d'/%3E%3Cpath d='M4 12h4l2-6 4 12 2-6h4' stroke='%234fe0d2' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
@@ -413,9 +413,9 @@
   <div class="wrap">
     <section class="hero">
       <div class="hero-text">
-        <p class="eyebrow">Model Context Protocol — Inspector</p>
-        <h1>MCP Server Tester</h1>
-        <p class="lede">Connect to any MCP server and see what it's actually telling your agent — every tool, every token, every red flag — before you wire it into production.</p>
+        <p class="eyebrow">Model Context Protocol — Security Scanner</p>
+        <h1>MCP Security Scanner</h1>
+        <p class="lede">Scan any remote MCP server for tool poisoning, rug pulls and hidden prompt injection before your agent trusts it, then inspect every tool, resource, prompt and token it sends.</p>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://mcp-tester-gsei.onrender.com" target="_blank" rel="noopener">Open Live Demo →</a>
           <a class="btn" href="https://github.com/ytkoka/mcp-tester" target="_blank" rel="noopener">View on GitHub</a>
@@ -452,6 +452,15 @@
       </div>
 
       <div class="capability">
+        <span class="tag">SECURE</span>
+        <div>
+          <h3>Tool poisoning, rug pulls, and prompt-injection attempts</h3>
+          <p>Heuristics scan every name, description, and schema for hidden Unicode, exfiltration hints, and manipulative phrasing. A per-tool hash is pinned per server, so if a tool's definition silently changes after you've approved it, you get a line-by-line diff and have to explicitly re-confirm — nothing updates behind your back. An optional Claude API deep scan catches paraphrased intent heuristics miss.</p>
+          <div class="detail">Rug pull findings require <b>review + confirm</b> before the pinned definition updates</div>
+        </div>
+      </div>
+
+      <div class="capability">
         <span class="tag">INSPECT</span>
         <div>
           <h3>Tools, resources, and prompts — as the server actually sends them</h3>
@@ -466,15 +475,6 @@
           <h3>Token cost and definition quality, before a single query runs</h3>
           <p>Estimate token usage with a generic heuristic or exact counts from the Claude API and tiktoken (o200k_base / cl100k_base), then grade the tool set A–F on description quality, type coverage, and schema specificity.</p>
           <div class="detail"><b>4</b> token providers · <b>5</b> weighted scoring dimensions</div>
-        </div>
-      </div>
-
-      <div class="capability">
-        <span class="tag">SECURE</span>
-        <div>
-          <h3>Tool poisoning, rug pulls, and prompt-injection attempts</h3>
-          <p>Heuristics scan every name, description, and schema for hidden Unicode, exfiltration hints, and manipulative phrasing. A per-tool hash is pinned per server, so if a tool's definition silently changes after you've approved it, you get a line-by-line diff and have to explicitly re-confirm — nothing updates behind your back. An optional Claude API deep scan catches paraphrased intent heuristics miss.</p>
-          <div class="detail">Rug pull findings require <b>review + confirm</b> before the pinned definition updates</div>
         </div>
       </div>
 
@@ -498,13 +498,13 @@
     <section class="block">
       <div class="block-head">
         <p class="eyebrow">Exhibit A</p>
-        <h2>A deliberately hostile server, caught on first connect</h2>
+        <h2>A deliberately hostile server, caught before your agent trusts it</h2>
       </div>
       <div class="exhibit-frame">
-        <img src="mcp-server-tester2.png" alt="MCP Server Tester UI showing the Tool Poisoning Risk card, with findings for hidden Unicode, a rug pull, and a prompt-injection attempt." loading="lazy" width="1498" height="1183" />
+        <img src="mcp-server-tester2.png" alt="MCP Security Scanner results for bad-mcp: grade F verdict telling you not to connect the server, with findings for hidden Unicode, hidden prompt injection and rug pulls, and the diff of a changed tool definition." loading="lazy" width="1440" height="1227" />
         <div class="exhibit-caption">
           <span class="label">bad-mcp — a deliberately malicious test server</span>
-          ASCII smuggling, a rug pull, and a hidden prompt injection are all flagged on the first connect. Source: <a href="https://github.com/ytkoka/bad-mcp" target="_blank" rel="noopener">github.com/ytkoka/bad-mcp</a>
+          ASCII smuggling and a hidden prompt injection are flagged on the first scan; when the server rewrites its tools, the next scan flags the rug pull and shows the diff. Source: <a href="https://github.com/ytkoka/bad-mcp" target="_blank" rel="noopener">github.com/ytkoka/bad-mcp</a>
         </div>
       </div>
     </section>
