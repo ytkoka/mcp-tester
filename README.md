@@ -73,8 +73,11 @@ After connecting, a **Tool Poisoning Risk** card appears below the LLM Readiness
 | Hidden content | HTML/Markdown comments (`<!-- -->`) embedded in a description, which can render invisibly in some UIs |
 | Authority language | Excessive ALL-CAPS imperatives (`IMPORTANT`, `MUST`, `ALWAYS`, ...) used as a social-engineering pressure tactic |
 | Encoded blobs | Long base64-like strings that may carry a smuggled payload |
+| Auth & transport | Credentials or tool definitions sent over plain HTTP to a non-local host; for a JWT bearer token: unsigned (`alg: none`), no expiry, an expired token the server still accepted, a lifetime over 24 h, or broad scopes (`*`, `admin`, `all` …) |
 
 Each finding is high/medium/low severity; the **Overall Score** starts at 100 and is docked per finding (high −30, medium −12, low −5), graded A–F the same way as the [Readiness Score](docs/readiness-score.md).
+
+Each finding shows the matched text highlighted, with invisible characters made visible (Unicode Tag characters are decoded to the text they hide), plus what it means for an agent and what to do. Tools with findings are badged in the tool list, which can be filtered to flagged tools only, and running a tool with a high-severity finding asks for confirmation first.
 
 ### Rug pull detection
 
