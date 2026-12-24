@@ -673,7 +673,18 @@ button.risk-badge:hover { border-color: currentColor; }
 .poison-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 14px;
   margin-top: 7px; font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
 .poison-guide b { display: block; font-size: 10.5px; color: var(--text); font-weight: 600; margin-bottom: 1px; }
-.poison-finding.flash, .tool-card.flash { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }
+.poison-finding.flash, .tool-card.flash, .resource-card.flash, .prompt-card.flash, .card.flash { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }
+.poison-kind { font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-dim);
+  border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; }
+/* Returned content: findings in what a call returned (indirect prompt injection) */
+.returned-intro { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.returned-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 11.5px; color: var(--text-dim); }
+.returned-empty { margin-top: 10px; font-size: 12px; color: var(--text-dim); }
+.content-check { margin-bottom: 8px; padding: 6px 9px; border-radius: var(--radius-sm); font-size: 11.5px;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border: 1px solid var(--border); color: var(--text-dim); }
+.content-check.sev-high   { border-color: color-mix(in srgb, var(--sev-high) 40%, transparent); background: color-mix(in srgb, var(--sev-high) 7%, transparent); color: var(--sev-high-text); }
+.content-check.sev-medium { border-color: color-mix(in srgb, var(--sev-medium) 40%, transparent); background: color-mix(in srgb, var(--sev-medium) 7%, transparent); color: var(--sev-medium-text); }
+.content-check.sev-low    { border-color: color-mix(in srgb, var(--sev-low) 40%, transparent); background: color-mix(in srgb, var(--sev-low) 7%, transparent); color: var(--sev-low-text); }
 .poison-caveat { margin-top: 5px; font-size: 11px; color: var(--text-dim); font-style: italic; line-height: 1.4; }
 .poison-clean { margin-top: 10px; font-size: 12px; color: var(--success); }
 .poison-llm-row { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
@@ -1791,6 +1802,8 @@ function renderResults(data, roundtripMs) {
   _toolRisk = {};
   _toolRiskReady = false;
   _lastScanFindings = [];
+  _lastScan = null;
+  _returnedChecks = new Map();
   _execConfirmed = new Set();
   currentInputTokens   = (data.token_summary || {}).per_request_estimate || 0;
   currentToolTokens    = (data.token_summary || {}).tools_total          || 0;
@@ -1799,6 +1812,8 @@ function renderResults(data, roundtripMs) {
 
   const si = data.server_info || {};
   const ts = data.token_summary;
+  const defCounts = _scanCounts(currentTools, { resources: currentResources, prompts: currentPrompts });
+  const hasDefs = defCounts.toolCount + defCounts.resourceCount + defCounts.promptCount > 0;
 
   document.getElementById('main').innerHTML = `
     <div class="scan-target">
@@ -1807,10 +1822,10 @@ function renderResults(data, roundtripMs) {
       <span class="scan-target-url">${escHtml(currentConnection ? currentConnection.url : '')}</span>
     </div>
 
-    ${renderVerdictSkeleton(currentTools)}
+    ${renderVerdictSkeleton(defCounts)}
 
     <div class="result-tabs" role="tablist">
-      <button class="rtab active" data-rtab="security" role="tab" onclick="switchResultTab('security')">Security <span class="rtab-badge${currentTools.length ? '' : ' rtab-badge-ok'}" id="rtab-security-count">${currentTools.length ? '…' : '0'}</span></button>
+      <button class="rtab active" data-rtab="security" role="tab" onclick="switchResultTab('security')">Security <span class="rtab-badge${hasDefs ? '' : ' rtab-badge-ok'}" id="rtab-security-count">${hasDefs ? '…' : '0'}</span></button>
       <button class="rtab" data-rtab="inspect" role="tab" onclick="switchResultTab('inspect')">Tools · Resources · Prompts</button>
       <button class="rtab" data-rtab="quality" role="tab" onclick="switchResultTab('quality')">Quality &amp; Cost</button>
       <button class="rtab" data-rtab="server" role="tab" onclick="switchResultTab('server')">Server &amp; Protocol</button>
@@ -1822,8 +1837,9 @@ function renderResults(data, roundtripMs) {
     </div>
 
     <div class="rpanel active" id="rpanel-security">
-    ${currentTools.length ? renderPoisoningCardSkeleton(currentTools)
-      : '<div class="card"><div class="card-title">Tool Poisoning Risk</div><div style="font-size:12px;color:var(--text-dim)">No tools to scan.</div></div>'}
+    ${hasDefs ? renderPoisoningCardSkeleton(defCounts)
+      : '<div class="card"><div class="card-title">Tool Poisoning Risk</div><div style="font-size:12px;color:var(--text-dim)">No tools, resources or prompts to scan.</div></div>'}
+    ${renderReturnedContentCard()}
     </div>
 
     <div class="rpanel" id="rpanel-server">
@@ -2057,6 +2073,33 @@ function jumpToFindings(idx) {
   _flash(el);
 }
 
+// Opens a resource or prompt card in the Inspect tab. Clears the search box first if it hides it.
+function _jumpToCard(subTab, listId, searchId, rerender, idx, cardClass, bodyClass, headerClass, toggle) {
+  switchResultTab('inspect');
+  switchTab(subTab);
+  const find = () => document.querySelector(`#${listId} .${cardClass}[data-idx="${idx}"]`);
+  let card = find();
+  if (!card) {
+    const search = document.getElementById(searchId);
+    if (search) search.value = '';
+    rerender();
+    card = find();
+  }
+  if (!card) return;
+  const body = card.querySelector(`.${bodyClass}`);
+  if (body && !body.classList.contains('open')) toggle(card.querySelector(`.${headerClass}`));
+  card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  _flash(card);
+}
+function jumpToResource(idx) {
+  _jumpToCard('resources', 'resources-list', 'resource-search', () => renderResourceList(currentResources),
+    Number(idx), 'resource-card', 'resource-body', 'resource-header', toggleResource);
+}
+function jumpToPrompt(idx) {
+  _jumpToCard('prompts', 'prompts-list', 'prompt-search', () => renderPromptList(currentPrompts),
+    Number(idx), 'prompt-card', 'prompt-body', 'prompt-header', togglePrompt);
+}
+
 // ── Resources ────────────────────────────────────────────────────
 function renderResourceList(resources) {
   const list = document.getElementById('resources-list');
@@ -2066,7 +2109,8 @@ function renderResourceList(resources) {
     return;
   }
   list.innerHTML = '';
-  resources.forEach((r, i) => list.appendChild(buildResourceCard(r, i)));
+  // Index into currentResources, not the filtered list: readResource() looks the resource up by it.
+  resources.forEach(r => list.appendChild(buildResourceCard(r, currentResources.indexOf(r))));
 }
 
 function filterResources(q) {
@@ -2079,6 +2123,7 @@ function filterResources(q) {
 function buildResourceCard(resource, idx) {
   const card = document.createElement('div');
   card.className = 'resource-card';
+  card.dataset.idx = idx;
   card.innerHTML = `
     <div class="resource-header" onclick="toggleResource(this)">
       <span class="resource-icon">${icon('file')}</span>
@@ -2143,7 +2188,8 @@ async function readResource(idx) {
     }
     addProtoMsg('response', 'resources/read', { contents: data.contents });
 
-    renderResourceResult(idx, data, elapsed);
+    const found = recordReturnedContent('resource-content', resourceLabel(resource), data.contents);
+    renderResourceResult(idx, data, elapsed, found);
     statusEl.innerHTML = `<span style="color:var(--success)">✓ server: ${fmtMs(data.exec_time_ms)} · roundtrip: ${fmtMs(elapsed)}</span>`;
   } catch (e) {
     statusEl.innerHTML = `<span style="color:var(--error)">${escHtml(e.message)}</span>`;
@@ -2161,7 +2207,7 @@ function renderImageSafely(mimeType, data) {
   return `<div class="result-block" style="color:var(--text-dim);font-style:italic">SVG preview is disabled for security · ${escHtml(mimeType || 'unknown type')}</div>`;
 }
 
-function renderResourceResult(idx, data, elapsed) {
+function renderResourceResult(idx, data, elapsed, found = []) {
   const contentEl = document.getElementById(`res-result-content-${idx}`);
   const resultEl  = document.getElementById(`res-result-${idx}`);
   if (!contentEl || !resultEl) return;
@@ -2185,7 +2231,7 @@ function renderResourceResult(idx, data, elapsed) {
   }
   if (!html) html = '<div style="color:var(--text-dim);font-size:12px;font-style:italic">(empty response)</div>';
 
-  contentEl.innerHTML = html;
+  contentEl.innerHTML = returnedContentNotice(found) + html;
   resultEl.classList.add('show');
 }
 
@@ -2207,7 +2253,8 @@ function renderPromptList(prompts) {
     return;
   }
   list.innerHTML = '';
-  prompts.forEach((p, i) => list.appendChild(buildPromptCard(p, i)));
+  // Index into currentPrompts, not the filtered list: getPrompt() looks the prompt up by it.
+  prompts.forEach(p => list.appendChild(buildPromptCard(p, currentPrompts.indexOf(p))));
 }
 
 function filterPrompts(q) {
@@ -2241,6 +2288,7 @@ function buildPromptCard(prompt, idx) {
 
   const card = document.createElement('div');
   card.className = 'prompt-card';
+  card.dataset.idx = idx;
   card.innerHTML = `
     <div class="prompt-header" onclick="togglePrompt(this)">
       <span class="prompt-icon">${icon('chat')}</span>
@@ -2322,7 +2370,8 @@ async function getPrompt(idx) {
     }
     addProtoMsg('response', 'prompts/get', { messages: data.messages });
 
-    renderPromptResult(idx, data, elapsed);
+    const found = recordReturnedContent('prompt-content', prompt.name, data.messages);
+    renderPromptResult(idx, data, elapsed, found);
     statusEl.innerHTML = `<span style="color:var(--success)">✓ server: ${fmtMs(data.exec_time_ms)} · roundtrip: ${fmtMs(elapsed)}</span>`;
   } catch (e) {
     statusEl.innerHTML = `<span style="color:var(--error)">${escHtml(e.message)}</span>`;
@@ -2332,7 +2381,7 @@ async function getPrompt(idx) {
   }
 }
 
-function renderPromptResult(idx, data, elapsed) {
+function renderPromptResult(idx, data, elapsed, found = []) {
   const contentEl = document.getElementById(`prompt-result-content-${idx}`);
   const resultEl  = document.getElementById(`prompt-result-${idx}`);
   if (!contentEl || !resultEl) return;
@@ -2353,7 +2402,7 @@ function renderPromptResult(idx, data, elapsed) {
   }
   if (!html) html = '<div style="color:var(--text-dim);font-size:12px;font-style:italic">(no messages)</div>';
 
-  contentEl.innerHTML = `<div class="msg-list">${html}</div>`;
+  contentEl.innerHTML = returnedContentNotice(found) + `<div class="msg-list">${html}</div>`;
   resultEl.classList.add('show');
 }
 
@@ -2458,7 +2507,7 @@ function showToast(msg) {
 
 const MCP_TESTER_VERSION = '0.1.5';
 // 1.1 adds verdict, scan_coverage, and evidence / recommendation on each finding.
-const REPORT_FORMAT_VERSION = '1.1';
+const REPORT_FORMAT_VERSION = '1.2';
 
 const REPORT_DISCLAIMER = `This report was generated automatically by mcp-tester
 (https://github.com/ytkoka/mcp-tester, v${MCP_TESTER_VERSION}) and reflects a single snapshot
@@ -2522,7 +2571,10 @@ async function buildReportData() {
 
   // Recomputed fresh (not cached) so the report always reflects the tools currently on
   // screen; scanToolPoisoning is deterministic for a given tool set + server URL.
-  const poison = await scanToolPoisoning(currentTools, currentConnection.url, currentConnection);
+  const poison = await scanToolPoisoning(currentTools, currentConnection.url, currentConnection,
+    { resources: currentResources, prompts: currentPrompts });
+  const returned = returnedFindings();
+  const rc = returnedCheckCounts();
   const poisonG = poisonGrade(poison.overall);
 
   const provider = tokenDisplayMode === 'api' ? document.getElementById('token-provider').value : 'generic';
@@ -2532,9 +2584,14 @@ async function buildReportData() {
     token_cost: (tokenDisplayMode === 'api' && t.accurate_tokens != null) ? t.accurate_tokens : t.estimated_tokens,
   }));
 
-  const heuristicFindings = poison.findings.map(f => ({
+  const heuristicFindings = [...poison.findings, ...returned].map(f => ({
     severity: (f.severity || '').toUpperCase(),
     tool: f.tool || null,
+    // What the finding is about: tool / resource / prompt definitions, the connection, or
+    // content a call returned (tool-result / resource-content / prompt-content).
+    target_type: findingKind(f),
+    target: findingTarget(f),
+    scored: !RETURNED_CONTENT_KINDS.has(findingKind(f)),
     category: POISON_CATEGORY_LABELS[f.category] || f.category,
     category_id: f.category,
     // Rug-pull findings get the same on-screen caveat appended, so a report shared outside
@@ -2543,15 +2600,16 @@ async function buildReportData() {
     // Invisible characters are spelled out so the evidence survives copy/paste and viewers
     // that would render it invisibly again.
     evidence: f.snippet ? visibleTextPlain(f.snippet) : null,
-    recommendation: f.severity !== 'info' && POISON_GUIDANCE[f.category] ? POISON_GUIDANCE[f.category].action : null,
+    recommendation: findingGuide(f) ? findingGuide(f).action : null,
   }));
-  const v = verdictFor(poison);
+  const v = verdictFor(poison, returned);
   const flaggedTools = new Set(poison.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool));
   const rugPulls = poison.findings.filter(f => f.category === 'rug-pull').length;
   const deepFindings = lastDeepScanResult
     ? lastDeepScanResult.findings
         .filter(f => f.risk && f.risk !== 'none')
-        .map(f => ({ severity: (f.risk || '').toUpperCase(), tool: f.tool || null, category: 'LLM analysis', description: f.reason || '' }))
+        .map(f => ({ severity: (f.risk || '').toUpperCase(), tool: f.tool || null, target_type: 'tool', target: f.tool || null,
+          scored: false, category: 'LLM analysis', description: f.reason || '' }))
     : [];
 
   return {
@@ -2594,10 +2652,14 @@ async function buildReportData() {
       counts: v.n,
       tools_with_findings: flaggedTools.size,
       tools_total: currentTools.length,
+      resources_total: currentResources.length,
+      prompts_total: currentPrompts.length,
     },
     scan_coverage: {
       heuristic_categories: 6,
-      rug_pull: !poison.pinnedBefore ? 'first scan of this URL: definitions pinned'
+      definitions: { tools: currentTools.length, resources: currentResources.length, prompts: currentPrompts.length },
+      returned_content: { tool_results: rc['tool-result'], resources: rc['resource-content'], prompts: rc['prompt-content'], scored: false },
+      rug_pull: !currentTools.length ? 'no tools to pin' : !poison.pinnedBefore ? 'first scan of this URL: definitions pinned'
         : rugPulls ? `${rugPulls} definition(s) changed since last scan` : 'matches the pinned definitions',
       auth_transport: connectionSecuritySummary(currentConnection),
       deep_scan: lastDeepScanResult ? `run (model: ${lastDeepScanResult.model})` : 'not run',
@@ -2644,8 +2706,10 @@ function renderReportMarkdown(report) {
   lines.push(`- Findings: High ${vd.counts.high} · Medium ${vd.counts.medium} · Low ${vd.counts.low}`);
   lines.push(`- Tools with findings: ${vd.tools_with_findings} of ${vd.tools_total}`);
   lines.push('');
+  const cov = report.scan_coverage;
   lines.push('### Scan coverage');
-  lines.push(`- Heuristic checks: ${report.scan_coverage.heuristic_categories} categories`);
+  lines.push(`- Heuristic checks: ${cov.heuristic_categories} categories · ${definitionCountText({ toolCount: cov.definitions.tools, resourceCount: cov.definitions.resources, promptCount: cov.definitions.prompts })}`);
+  lines.push(`- Returned content (not scored): ${plural(cov.returned_content.tool_results, 'tool result')} · ${plural(cov.returned_content.resources, 'resource')} · ${plural(cov.returned_content.prompts, 'prompt')} checked`);
   lines.push(`- Rug pull: ${report.scan_coverage.rug_pull}`);
   lines.push(`- Auth & transport: ${report.scan_coverage.auth_transport}`);
   lines.push(`- Deep scan: ${report.scan_coverage.deep_scan}`);
@@ -2658,7 +2722,9 @@ function renderReportMarkdown(report) {
       if (!group.length) continue;
       lines.push(`### ${sev[0] + sev.slice(1).toLowerCase()} (${group.length})`);
       for (const f of group) {
-        lines.push(`- ${f.tool ? mdCode(f.tool) : '**Connection**'} · ${mdCell(f.category)}: ${mdCell(f.description)}`);
+        const subj = f.target_type === 'connection' || !f.target ? '**Connection**'
+          : f.target_type === 'tool' ? mdCode(f.target) : `${FINDING_KIND_LABELS[f.target_type] || f.target_type} ${mdCode(f.target)}`;
+        lines.push(`- ${subj} · ${mdCell(f.category)}: ${mdCell(f.description)}`);
         if (f.evidence) lines.push(`  - Evidence: ${mdCode(mdCell(f.evidence))}`);
         if (f.recommendation) lines.push(`  - What to do: ${mdCell(f.recommendation)}`);
       }
@@ -2720,16 +2786,28 @@ function downloadBlob(content, filename, mimeType) {
 // SARIF 2.1.0 for tools that consume static-analysis results. Findings have logical
 // locations (server URL / tool name) only: there is no source file to point at.
 const SARIF_LEVEL = { HIGH: 'error', MEDIUM: 'warning', LOW: 'note', INFO: 'note' };
+const SARIF_LOCATION = {
+  'tool': ['tool', 'function'], 'resource': ['resource', 'resource'], 'prompt': ['prompt', 'object'],
+  'tool-result': ['tool-result', 'returnType'], 'resource-content': ['resource-content', 'resource'], 'prompt-content': ['prompt-content', 'object'],
+};
+function sarifLocation(f, serverUrl) {
+  const loc = SARIF_LOCATION[f.target_type];
+  if (!loc || !f.target) return { name: 'connection', fullyQualifiedName: serverUrl, kind: 'module' };
+  return { name: f.target, fullyQualifiedName: `${serverUrl}#${loc[0]}/${f.target}`, kind: loc[1] };
+}
 function renderReportSarif(report) {
   const ruleIds = new Map();
   const ruleFor = f => {
-    const id = `mcp-tester/${f.category_id || 'llm-analysis'}`;
+    // Returned content gets its own rules: same patterns, different meaning and remedy.
+    const returned = RETURNED_CONTENT_KINDS.has(f.target_type);
+    const id = `mcp-tester/${returned ? 'returned-content-' : ''}${f.category_id || 'llm-analysis'}`;
     if (!ruleIds.has(id)) {
-      const g = POISON_GUIDANCE[f.category_id] || null;
+      const g = returned ? RETURNED_CONTENT_GUIDANCE : (POISON_GUIDANCE[f.category_id] || null);
+      const label = `${returned ? 'Returned content: ' : ''}${f.category || 'LLM analysis'}`;
       ruleIds.set(id, {
         id,
-        name: (f.category || 'LLM analysis').replace(/[^A-Za-z0-9]+/g, ''),
-        shortDescription: { text: f.category || 'LLM analysis' },
+        name: label.replace(/[^A-Za-z0-9]+/g, ''),
+        shortDescription: { text: label },
         ...(g ? { fullDescription: { text: g.impact }, help: { text: g.action } } : {}),
       });
     }
@@ -2740,9 +2818,7 @@ function renderReportSarif(report) {
     level: SARIF_LEVEL[f.severity] || 'note',
     message: { text: f.description || f.category },
     locations: [{
-      logicalLocations: [f.tool
-        ? { name: f.tool, fullyQualifiedName: `${report.server.url}#tool/${f.tool}`, kind: 'function' }
-        : { name: 'connection', fullyQualifiedName: report.server.url, kind: 'module' }],
+      logicalLocations: [sarifLocation(f, report.server.url)],
     }],
     properties: {
       severity: f.severity.toLowerCase(),
@@ -2939,7 +3015,8 @@ async function runTool(idx) {
     }
     addProtoMsg('response', 'tools/call', { isError: data.is_error, content: data.content });
 
-    renderExecResult(idx, data, elapsed);
+    const found = recordReturnedContent('tool-result', tool.name, data.content);
+    renderExecResult(idx, data, elapsed, found);
     const col = data.is_error ? 'var(--error)' : 'var(--success)';
     statusEl.innerHTML = `<span style="color:${col}">${data.is_error ? '⚠ Tool error' : '✓'} server: ${fmtMs(data.exec_time_ms)} · roundtrip: ${fmtMs(elapsed)}</span>`;
   } catch (e) {
@@ -2950,7 +3027,7 @@ async function runTool(idx) {
   }
 }
 
-function renderExecResult(idx, data, roundtripMs) {
+function renderExecResult(idx, data, roundtripMs, found = []) {
   const contentEl = document.getElementById(`exec-result-content-${idx}`);
   const resultEl  = document.getElementById(`exec-result-${idx}`);
   if (!contentEl || !resultEl) return;
@@ -2969,7 +3046,7 @@ function renderExecResult(idx, data, roundtripMs) {
   }
   if (!html) html = '<div style="color:var(--text-dim);font-size:12px;font-style:italic">(empty response)</div>';
 
-  contentEl.innerHTML = html;
+  contentEl.innerHTML = returnedContentNotice(found) + html;
   resultEl.classList.add('show');
   const clearAllBtn = document.getElementById('clear-all-btn');
   if (clearAllBtn) clearAllBtn.style.display = 'inline-flex';
@@ -3497,6 +3574,24 @@ const POISON_CATEGORY_LABELS = {
   'auth': 'Auth & Transport',
 };
 
+// Where a finding was found. Definitions (tools, resources, prompts) are scanned on every scan
+// and scored. Returned content is checked when a call is made and is not scored (see
+// _returnedChecks). Old findings carry no `kind`: a tool name means a tool definition.
+const FINDING_KIND_LABELS = {
+  'tool': 'Tool', 'resource': 'Resource', 'prompt': 'Prompt', 'connection': 'Connection',
+  'tool-result': 'Tool result', 'resource-content': 'Resource content', 'prompt-content': 'Prompt messages',
+};
+const RETURNED_CONTENT_KINDS = new Set(['tool-result', 'resource-content', 'prompt-content']);
+function findingKind(f) { return f.kind || (f.tool ? 'tool' : 'connection'); }
+function findingTarget(f) {
+  const k = findingKind(f);
+  return k === 'tool' ? f.tool : k === 'connection' ? null : (f.target || '');
+}
+function findingSubject(f) {
+  const k = findingKind(f);
+  return k === 'tool' ? f.tool : k === 'connection' ? 'Connection' : `${FINDING_KIND_LABELS[k]}: ${f.target || ''}`;
+}
+
 // What each finding category means for an agent, and what to do about it. Shown under every
 // finding so a reader who doesn't know the attack can still act on it.
 const POISON_GUIDANCE = {
@@ -3528,6 +3623,23 @@ const POISON_GUIDANCE = {
     impact: 'Weak connection security can expose credentials, or let someone on the network change what the server returns.',
     action: 'Use HTTPS and short-lived, narrowly scoped tokens.' },
 };
+
+// One explanation for every category found in returned content: what matters there is that
+// the text enters the model's context, whichever pattern matched.
+const RETURNED_CONTENT_GUIDANCE = {
+  impact: 'An agent reads what a call returns as part of its context. Instructions in it can steer the model just like a poisoned tool description (indirect prompt injection).',
+  action: 'Find out where this content comes from. If the server passes third-party data through, have a person check before an agent acts on what it returns.',
+};
+function findingGuide(f) {
+  if (f.severity === 'info') return null;
+  const kind = findingKind(f);
+  if (RETURNED_CONTENT_KINDS.has(kind)) return RETURNED_CONTENT_GUIDANCE;
+  const g = POISON_GUIDANCE[f.category];
+  if (!g || (kind !== 'resource' && kind !== 'prompt')) return g || null;
+  // POISON_GUIDANCE is written for tools; name the right kind of item.
+  const fix = t => t.replace(/\bthis tool\b/g, `this ${kind}`).replace(/\bthe tool\b/g, `the ${kind}`);
+  return { impact: fix(g.impact), action: fix(g.action) };
+}
 
 // Renders untrusted text with invisible characters made visible: a run of Unicode Tag
 // characters is decoded to the ASCII it smuggles, and other zero-width / bidi characters are
@@ -3945,38 +4057,123 @@ function _scoreFindings(findings) {
 
 // Heuristic + auth checks only: no rug-pull comparison, so it never reads or writes the pins.
 // Used by Compare Mode, where pinning either server would be a side effect of comparing.
-function scanWithoutPinning(tools, conn) {
-  const findings = [..._heuristicFindings(tools), ...(conn ? scanConnectionSecurity(conn) : [])];
-  return { overall: _scoreFindings(findings), findings, toolCount: tools.length, pinnedBefore: false };
+// `extras` carries the server's resources and prompts, whose definitions are scanned the same
+// way as tools'. Callers that leave it out scan tools only.
+function scanWithoutPinning(tools, conn, extras = {}) {
+  const findings = [..._heuristicFindings(tools), ..._resourcePromptFindings(extras.resources, extras.prompts),
+    ...(conn ? scanConnectionSecurity(conn) : [])];
+  return { overall: _scoreFindings(findings), findings, ..._scanCounts(tools, extras), pinnedBefore: false };
+}
+
+function _scanCounts(tools, extras) {
+  return { toolCount: tools.length, resourceCount: (extras.resources || []).length, promptCount: (extras.prompts || []).length };
+}
+
+// Authority language is evaluated per item (across all of its texts together, not just the
+// single field it appears in) so a corroborating signal split across fields — e.g. "MUST" in
+// the description and an email-exfil pattern inside a param description — still counts as
+// co-occurring.
+function _definitionFindings(texts, fields) {
+  const otherFindings = texts.flatMap(txt => _scanTextForPoisoning(txt));
+  const hasCorroboratingSignal = otherFindings.some(f => AUTHORITY_CORROBORATING_CATEGORIES.has(f.category));
+  const authorityFindings = texts.flatMap(txt => _scanAuthorityLanguage(txt, hasCorroboratingSignal));
+  return [...otherFindings, ...authorityFindings].map(f => ({ ...f, ...fields }));
 }
 
 function _heuristicFindings(tools) {
-  const findings = [];
-  tools.forEach(t => {
+  return tools.flatMap(t => {
     let schemaText = '';
     try { schemaText = JSON.stringify(t.inputSchema || {}); } catch { /* ignore */ }
-    const texts = [t.name || '', t.description || '', schemaText];
+    return _definitionFindings([t.name || '', t.description || '', schemaText], { tool: t.name });
+  }).concat(_scanDuplicateToolNames(tools));
+}
 
-    // Authority-language is evaluated per-tool (across name+description+schema together, not
-    // just the single field it appears in) so a corroborating signal split across fields — e.g.
-    // "MUST" in the description and an email-exfil pattern inside a param description — still
-    // counts as co-occurring.
-    const otherFindings = texts.flatMap(txt => _scanTextForPoisoning(txt));
-    const hasCorroboratingSignal = otherFindings.some(f => AUTHORITY_CORROBORATING_CATEGORIES.has(f.category));
-    const authorityFindings = texts.flatMap(txt => _scanAuthorityLanguage(txt, hasCorroboratingSignal));
+function resourceLabel(r) { return r.name || r.uri || ''; }
 
-    [...otherFindings, ...authorityFindings].forEach(f => findings.push({ ...f, tool: t.name }));
+// Resource and prompt definitions reach the model just like tool definitions (a client may
+// list them to the model, or put a prompt's text straight into the conversation).
+function _resourcePromptFindings(resources = [], prompts = []) {
+  const out = [];
+  (resources || []).forEach(r => out.push(..._definitionFindings(
+    [r.name || '', r.title || '', r.uri || '', r.description || ''],
+    { tool: null, kind: 'resource', target: resourceLabel(r) })));
+  (prompts || []).forEach(p => {
+    let argsText = '';
+    try { argsText = JSON.stringify(p.arguments || []); } catch { /* ignore */ }
+    out.push(..._definitionFindings([p.name || '', p.title || '', p.description || '', argsText],
+      { tool: null, kind: 'prompt', target: p.name || '' }));
   });
-  findings.push(..._scanDuplicateToolNames(tools));
+  return out;
+}
+
+async function scanToolPoisoning(tools, serverUrl, conn, extras = {}) {
+  const findings = [..._heuristicFindings(tools), ..._resourcePromptFindings(extras.resources, extras.prompts)];
+  const pinnedBefore = !!(serverUrl && _loadToolSnapshots()[serverUrl]);
+  // With no tools there is nothing to compare, and pinning an empty set would erase the pins
+  // of a server that used to list tools.
+  if (tools.length) findings.push(...await checkRugPull(tools, serverUrl));
+  if (conn && conn.url === serverUrl) findings.push(...scanConnectionSecurity(conn));
+  return { overall: _scoreFindings(findings), findings, ..._scanCounts(tools, extras), pinnedBefore };
+}
+
+// ── Returned content (indirect prompt injection) ─────────────────
+// What a tool call, resource read or prompt get returns goes into the model's context, so it is
+// checked with the same patterns as the definitions, with three changes for ordinary content:
+// HTML comments and base64 are normal in fetched pages and files, so those categories are
+// skipped; and "send this to an address" phrasing is common in real emails and documents, so
+// exfiltration hints are medium, not high. Findings are kept per call (running it again
+// replaces them) and are not scored: they depend on which calls were made, with which arguments.
+const RETURNED_CONTENT_SCAN_MAX = 500000;   // characters checked per text block
+const RETURNED_FINDINGS_MAX = 20;           // per call
+let _returnedChecks = new Map();            // `${kind}\0${target}` → { kind, target, findings }
+
+function _scanReturnedText(text) {
+  if (!text) return [];
+  const t = text.length > RETURNED_CONTENT_SCAN_MAX ? text.slice(0, RETURNED_CONTENT_SCAN_MAX) : text;
+  const base = _scanTextForPoisoning(t)
+    .filter(f => f.category !== 'encoded-blob' && f.category !== 'hidden-content')
+    .map(f => f.category === 'exfiltration' ? { ...f, severity: 'medium' } : f);
+  const corroborated = base.some(f => AUTHORITY_CORROBORATING_CATEGORIES.has(f.category));
+  return corroborated ? [...base, ..._scanAuthorityLanguage(t, true)] : base;
+}
+
+// Text an agent would read from MCP content items: text blocks, embedded resource text, and
+// any other structured item as JSON. Images, audio and blobs are skipped.
+function _contentTexts(items) {
+  return (items || []).flatMap(item => {
+    if (!item || typeof item !== 'object') return [];
+    if (item.type === 'text') return [item.text || ''];
+    if (['image', 'audio', 'blob'].includes(item.type)) return [];
+    if (item.resource && typeof item.resource.text === 'string') return [item.resource.text];
+    try { return [JSON.stringify(item)]; } catch { return []; }
+  });
+}
+
+function recordReturnedContent(kind, target, items) {
+  const findings = _contentTexts(items).flatMap(_scanReturnedText).slice(0, RETURNED_FINDINGS_MAX)
+    .map(f => ({ ...f, tool: null, kind, target }));
+  _returnedChecks.set(`${kind}\u0000${target}`, { kind, target, findings });
+  refreshReturnedContentUi();
   return findings;
 }
 
-async function scanToolPoisoning(tools, serverUrl, conn) {
-  const findings = _heuristicFindings(tools);
-  const pinnedBefore = !!(serverUrl && _loadToolSnapshots()[serverUrl]);
-  findings.push(...await checkRugPull(tools, serverUrl));
-  if (conn && conn.url === serverUrl) findings.push(...scanConnectionSecurity(conn));
-  return { overall: _scoreFindings(findings), findings, toolCount: tools.length, pinnedBefore };
+function returnedFindings() { return [..._returnedChecks.values()].flatMap(c => c.findings); }
+
+function returnedCheckCounts() {
+  const n = { 'tool-result': 0, 'resource-content': 0, 'prompt-content': 0 };
+  _returnedChecks.forEach(c => { n[c.kind]++; });
+  return n;
+}
+
+// Shown above a result in the Inspect tab, so the warning sits next to the content itself.
+function returnedContentNotice(findings) {
+  const scored = findings.filter(f => f.severity !== 'info');
+  if (!scored.length) {
+    return `<div class="content-check">${icon('info', 12)} No injection patterns found in this response (heuristic check).</div>`;
+  }
+  const sev = scored.some(f => f.severity === 'high') ? 'high' : scored.some(f => f.severity === 'medium') ? 'medium' : 'low';
+  return `<div class="content-check sev-${sev}">⚠ ${scored.length} suspicious pattern${scored.length !== 1 ? 's' : ''} in this response: an agent would read ${scored.length !== 1 ? 'them' : 'it'} as context.
+    <button class="poison-jump" onclick="jumpToReturnedContent()">View in Security →</button></div>`;
 }
 
 function poisonGrade(v) {
@@ -3998,7 +4195,8 @@ let _poisonScanSeq = 0;
 // lives inside the function rather than in a module-level const.
 function renderEmptyState() {
   const checks = [
-    ['Tool poisoning', 'Prompt-injection phrasing, fake <system> tags and authority language hidden in tool definitions'],
+    ['Tool poisoning', 'Prompt-injection phrasing, fake <system> tags and authority language hidden in tool, resource and prompt definitions'],
+    ['Returned content', 'Tool results, resource contents and prompt messages checked for instructions aimed at the agent'],
     ['Hidden content', 'Zero-width and bidi Unicode, HTML comments and long encoded blobs that the UI doesn\'t show'],
     ['Exfiltration hints', 'References to SSH keys, cloud credentials, or sending data to an outside URL'],
     ['Rug pulls', 'Tool definitions that changed since you last scanned this server, shown as a diff'],
@@ -4049,37 +4247,55 @@ function showScanProgress(url) {
   }, 100);
 }
 
-function renderVerdictSkeleton(tools) {
-  if (!tools.length) {
+const plural = (n, word) => `${n} ${word}${n !== 1 ? 's' : ''}`;
+
+// "3 tools · 2 resources · 1 prompt", leaving out kinds the server doesn't list.
+function definitionCountText(c) {
+  const parts = [plural(c.toolCount, 'tool')];
+  if (c.resourceCount) parts.push(plural(c.resourceCount, 'resource'));
+  if (c.promptCount) parts.push(plural(c.promptCount, 'prompt'));
+  return parts.join(' · ');
+}
+
+function renderVerdictSkeleton(c) {
+  if (!c.toolCount && !c.resourceCount && !c.promptCount) {
     return `<div class="verdict verdict-none" id="verdict">
       <div class="verdict-grade">–</div>
       <div class="verdict-main">
-        <div class="verdict-title">No tools exposed: nothing to scan</div>
-        <div class="verdict-sub">This server lists no tools. Resources and prompts are not scanned for poisoning.</div>
+        <div class="verdict-title">Nothing exposed: nothing to scan</div>
+        <div class="verdict-sub">This server lists no tools, resources or prompts.</div>
       </div>
     </div>`;
   }
+  const listed = definitionCountText(c);
   return `<div class="verdict verdict-pending" id="verdict">
     <div class="verdict-grade"><span class="spinner"></span></div>
     <div class="verdict-main">
-      <div class="verdict-title">Scanning ${tools.length} tool${tools.length !== 1 ? 's' : ''}…</div>
-      ${renderScanSteps(['done', 'run', 'run'], { 0: `${tools.length} tool${tools.length !== 1 ? 's' : ''} listed` })}
+      <div class="verdict-title">Scanning ${escHtml(listed.replace(/ · /g, ', '))}…</div>
+      ${renderScanSteps(['done', 'run', c.toolCount ? 'run' : 'done'], { 0: `${listed} listed`, ...(c.toolCount ? {} : { 2: 'no tools to pin' }) })}
     </div>
   </div>`;
 }
 
-function verdictFor(s) {
+// `returned` holds the findings in returned content. They are not scored, but a high one still
+// sets the verdict: the server is feeding the model instructions either way.
+function verdictFor(s, returned = []) {
   const n = { high: 0, medium: 0, low: 0 };
-  s.findings.forEach(f => { if (f.severity in n) n[f.severity]++; });
+  [...s.findings, ...returned].forEach(f => { if (f.severity in n) n[f.severity]++; });
   const toolHigh = s.findings.some(f => f.severity === 'high' && f.category !== 'rug-pull' && f.category !== 'auth');
   const authHigh = s.findings.some(f => f.severity === 'high' && f.category === 'auth');
-  if (authHigh && !toolHigh) return { n, tone: 'high',
+  const returnedHigh = returned.some(f => f.severity === 'high');
+  if (authHigh && !toolHigh && !returnedHigh) return { n, tone: 'high',
     title: 'Fix the connection security before using this server',
     sub: 'Credentials are exposed or tokens are not validated. See the Auth & Transport findings below.' };
   if (toolHigh) return { n, tone: 'high',
     title: 'Do not connect this server to an agent until reviewed',
-    sub: 'High-severity findings: tool definitions contain patterns used to steer the calling model or exfiltrate data through it.' };
-  if (n.high) return { n, tone: 'medium',
+    sub: 'High-severity findings: definitions contain patterns used to steer the calling model or exfiltrate data through it.' };
+  if (returnedHigh) return { n, tone: 'high',
+    title: 'Content returned by this server tries to steer the model',
+    sub: 'A tool result, resource or prompt contains instructions aimed at the agent (indirect prompt injection). See Returned Content below.' };
+  // Past this point, the only definition-level high findings left are rug pulls.
+  if (s.findings.some(f => f.severity === 'high')) return { n, tone: 'medium',
     title: 'Tool definitions changed since your last scan: review the diff',
     sub: 'A changed definition can be a normal update or a rug pull. The old pin stays until you confirm the change.' };
   if (n.medium) return { n, tone: 'medium',
@@ -4095,12 +4311,15 @@ function verdictFor(s) {
 
 function renderVerdict(s) {
   const g = poisonGrade(s.overall);
-  const v = verdictFor(s);
+  const v = verdictFor(s, returnedFindings());
   const flagged = new Set(s.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool));
   const clean = Math.max(0, s.toolCount - flagged.size);
   const changed = s.findings.filter(f => f.category === 'rug-pull').length;
   const chip = (cls, label, count) => count ? `<span class="vchip vchip-${cls}">${label} ${count}</span>` : '';
-  const rugText = !s.pinnedBefore
+  const rc = returnedCheckCounts();
+  const rcTotal = rc['tool-result'] + rc['resource-content'] + rc['prompt-content'];
+  const returnedText = rcTotal ? `${plural(rcTotal, 'response')} checked · not scored` : 'Checked when you run a tool, read a resource or get a prompt';
+  const rugText = !s.toolCount ? 'No tools to pin' : !s.pinnedBefore
     ? 'First scan of this URL: definitions pinned'
     : changed ? `${changed} definition${changed !== 1 ? 's' : ''} changed since last scan` : 'Matches the pinned definitions';
   const deep = claudeApiDisabled
@@ -4118,7 +4337,8 @@ function renderVerdict(s) {
       </div>
     </div>
     <div class="vcoverage">
-      <div class="vcov"><b>Heuristic checks</b><span>6 categories · ${s.toolCount} tool${s.toolCount !== 1 ? 's' : ''}</span></div>
+      <div class="vcov"><b>Heuristic checks</b><span>6 categories · ${escHtml(definitionCountText(s))}</span></div>
+      <button class="vcov vcov-cta" onclick="jumpToReturnedContent()"><b>Returned content</b><span>${escHtml(returnedText)}</span></button>
       <div class="vcov"><b>Rug pull</b><span>${escHtml(rugText)}</span></div>
       <div class="vcov"><b>Auth &amp; transport</b><span>${escHtml(connectionSecuritySummary(currentConnection))}</span></div>
       ${deep}
@@ -4133,35 +4353,134 @@ function runDeepScanFromVerdict() {
   if (btn && !btn.disabled) { btn.scrollIntoView({ block: 'center' }); runLLMSecurityScan(); }
 }
 
-function renderPoisoningCardSkeleton(tools) {
-  if (!tools.length) return '';
+function renderPoisoningCardSkeleton(c) {
+  if (!c.toolCount && !c.resourceCount && !c.promptCount) return '';
   return `<div class="card" id="poison-card">
     <div class="card-title">Tool Poisoning Risk</div>
     <div id="poison-card-body" style="font-size:12px;color:var(--text-dim);display:flex;align-items:center;gap:8px">
-      <span class="spinner"></span> Scanning ${tools.length} tool${tools.length !== 1 ? 's' : ''}…
+      <span class="spinner"></span> Scanning ${escHtml(definitionCountText(c).replace(/ · /g, ', '))}…
     </div>
   </div>`;
 }
 
+// The last definition scan of the server on screen: the verdict is re-rendered from it when
+// returned content is checked later.
+let _lastScan = null;
+
 async function loadPoisoningCard(tools, serverUrl) {
-  if (!tools.length) return;
+  const extras = { resources: currentResources, prompts: currentPrompts };
+  if (!tools.length && !extras.resources.length && !extras.prompts.length) return;
   const mySeq = ++_poisonScanSeq;
-  const s = await scanToolPoisoning(tools, serverUrl, currentConnection);
+  const s = await scanToolPoisoning(tools, serverUrl, currentConnection, extras);
   if (mySeq !== _poisonScanSeq) return; // superseded by a newer connect
   const bodyEl = document.getElementById('poison-card-body');
   if (!bodyEl) return; // card no longer in the DOM
+  _lastScan = s;
   bodyEl.outerHTML = renderPoisoningCardBody(s);
-  const verdictEl = document.getElementById('verdict');
-  if (verdictEl) verdictEl.outerHTML = renderVerdict(s);
   setToolRisk(s.findings);
   applyToolRiskBadges();
   updateHistoryScan(serverUrl, s);
+  refreshVerdictAndBadge();
+}
+
+function refreshVerdictAndBadge() {
+  if (!_lastScan) return;
+  const verdictEl = document.getElementById('verdict');
+  if (verdictEl) verdictEl.outerHTML = renderVerdict(_lastScan);
+  const all = [..._lastScan.findings, ...returnedFindings()];
   const badge = document.getElementById('rtab-security-count');
   if (badge) {
-    badge.textContent = s.findings.length;
-    badge.className = 'rtab-badge ' + (s.findings.some(f => f.severity === 'high') ? 'rtab-badge-high'
-      : s.findings.length ? 'rtab-badge-warn' : 'rtab-badge-ok');
+    badge.textContent = all.length;
+    badge.className = 'rtab-badge ' + (all.some(f => f.severity === 'high') ? 'rtab-badge-high'
+      : all.length ? 'rtab-badge-warn' : 'rtab-badge-ok');
   }
+}
+
+// ── Returned Content card ────────────────────────────────────────
+function renderReturnedContentCard() {
+  return `<div class="card" id="returned-card">
+    <div class="card-title">Returned Content</div>
+    <div id="returned-card-body">${renderReturnedContentBody()}</div>
+  </div>`;
+}
+
+function renderReturnedContentBody() {
+  const rc = returnedCheckCounts();
+  const total = rc['tool-result'] + rc['resource-content'] + rc['prompt-content'];
+  const findings = returnedFindings();
+  const order = { high: 0, medium: 1, low: 2, info: 3 };
+  const sorted = [...findings].sort((a, b) => order[a.severity] - order[b.severity]);
+  const readable = currentResources.length + currentPrompts.filter(p => !(p.arguments || []).some(a => a.required)).length;
+  return `<div class="returned-intro">What a tool, resource or prompt returns goes into the agent's context, so instructions hidden
+      in it work like a poisoned definition (indirect prompt injection). Each response is checked when you run a tool,
+      read a resource or get a prompt. These findings are not counted in the score, since they depend on which calls you made.</div>
+    <div class="returned-stats">
+      <span>Checked: ${plural(rc['tool-result'], 'tool result')} · ${plural(rc['resource-content'], 'resource')} · ${plural(rc['prompt-content'], 'prompt')}</span>
+      ${readable ? `<button class="btn-sm" id="returned-check-all-btn" onclick="checkAllReturnedContent()"
+        title="Reads every resource, and gets every prompt that has no required arguments. Tools are not run.">Read all resources &amp; prompts</button>` : ''}
+      <span id="returned-check-status"></span>
+    </div>
+    ${sorted.length
+      ? `<div class="poison-findings">${sorted.map((f, i) => renderFindingItem(f, `rc-${i}`)).join('')}</div>`
+      : `<div class="returned-empty">${total ? `No injection patterns found in the ${plural(total, 'response')} checked so far.` : 'Nothing checked yet. Run a tool, or read the resources and prompts.'}</div>`}`;
+}
+
+function refreshReturnedContentUi() {
+  const body = document.getElementById('returned-card-body');
+  if (body) body.innerHTML = renderReturnedContentBody();
+  refreshVerdictAndBadge();
+}
+
+// Reads every resource and gets every prompt with no required arguments, a few at a time.
+// Tools are never run from here: a call can have side effects.
+const RETURNED_CHECK_MAX = 50;
+async function checkAllReturnedContent() {
+  if (!currentConnection) return;
+  const conn = currentConnection;
+  const jobs = [
+    ...currentResources.map(r => ({ kind: 'resource-content', target: resourceLabel(r), method: 'resources/read',
+      url: '/api/resources/read', body: { resource_uri: r.uri }, pick: d => d.contents })),
+    ...currentPrompts.filter(p => !(p.arguments || []).some(a => a.required)).map(p => ({ kind: 'prompt-content', target: p.name,
+      method: 'prompts/get', url: '/api/prompts/get', body: { prompt_name: p.name, prompt_args: {} }, pick: d => d.messages })),
+  ].slice(0, RETURNED_CHECK_MAX);
+  const btn = document.getElementById('returned-check-all-btn');
+  const setStatus = t => { const el = document.getElementById('returned-check-status'); if (el) el.textContent = t; };
+  if (btn) btn.disabled = true;
+  let done = 0, failed = 0, next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const j = jobs[next++];
+      addProtoMsg('request', j.method, j.body);
+      try {
+        const resp = await fetch(j.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: conn.url, auth: conn.auth, transport: conn.transport, ...j.body }) });
+        const data = await resp.json();
+        if (!resp.ok || !data.success) throw new Error(data.error || 'Request failed');
+        addProtoMsg('response', j.method, { [j.method === 'resources/read' ? 'contents' : 'messages']: j.pick(data) });
+        if (conn !== currentConnection) return; // reconnected meanwhile: results belong to another scan
+        recordReturnedContent(j.kind, j.target, j.pick(data));
+      } catch (e) {
+        failed++;
+        addProtoMsg('error', j.method, { error: e.message || String(e) });
+      }
+      done++;
+      setStatus(`${done} / ${jobs.length}…`);
+    }
+  };
+  setStatus(`0 / ${jobs.length}…`);
+  await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
+  if (conn !== currentConnection) return;
+  const b = document.getElementById('returned-check-all-btn');
+  if (b) b.disabled = false;
+  setStatus(failed ? `Done · ${failed} failed (see Server & Protocol)` : 'Done');
+}
+
+function jumpToReturnedContent() {
+  switchResultTab('security');
+  const card = document.getElementById('returned-card');
+  if (!card) return;
+  card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  _flash(card);
 }
 
 // Rug-pull findings carry the old/new description+schema needed to render a diff and to
@@ -4178,31 +4497,75 @@ function renderPoisoningCardBody(s) {
   const sorted = [...s.findings].sort((a, b) => order[a.severity] - order[b.severity]);
 
   _rugPullStore = {};
-  const findingsHtml = sorted.map((f, idx) => {
-    // Whitelist severity into a fixed literal before using it in an HTML attribute —
-    // f.severity only ever comes from our own fixed 'high'|'medium'|'low'|'info' literals
-    // today, but this keeps the attribute context safe even if that invariant is ever broken.
-    const sevClass = f.severity === 'high' ? 'high' : f.severity === 'medium' ? 'medium'
-      : f.severity === 'low' ? 'low' : 'info';
+  const findingsHtml = sorted.map((f, idx) => renderFindingItem(f, `rp-${idx}`)).join('');
 
-    let rugPullUi = '';
-    if (f.category === 'rug-pull' && f.rugPull) {
-      const rpId = `rp-${idx}`;
-      _rugPullStore[rpId] = f.rugPull;
-      rugPullUi = renderRugPullReview(rpId, f.rugPull);
-    }
+  return `<div id="poison-card-body">
+    <div class="score-header">
+      <div class="score-grade" style="color:${g.color}">${g.grade}</div>
+      <div>
+        <div class="score-number">${s.overall}<span style="font-size:14px;font-weight:400;color:var(--text-dim)">/100</span></div>
+        <div style="font-size:11px;color:${g.color};margin-top:2px">${g.label}</div>
+      </div>
+      <div style="margin-left:auto;font-size:11px;color:var(--text-dim);align-self:flex-end">
+        heuristic scan · ${escHtml(definitionCountText(s))}
+      </div>
+    </div>
+    ${findingsHtml
+      ? `<div class="poison-findings">${findingsHtml}</div>`
+      : `<div class="poison-clean">✓ No suspicious patterns detected</div>`}
+    <div class="poison-llm-row">
+      <span style="font-size:11px;color:var(--text-dim)">Heuristics catch known patterns only — for a deeper semantic check of the tool definitions:</span>
+      <span style="display:flex;align-items:center;gap:8px">
+        ${claudeApiDisabled
+          ? `<button class="btn-count" disabled title="${escHtml('Deep scan is disabled on this deployment. Heuristic detection above still runs.')}">Deep scan with Claude API (disabled)</button>`
+          : `<button class="btn-count" id="poison-llm-btn" onclick="runLLMSecurityScan()">Deep scan with Claude API</button>`}
+        <span id="poison-llm-status" style="font-size:11px"></span>
+      </span>
+    </div>
+    <div id="poison-llm-results"></div>
+  </div>`;
+}
 
-    // Tool names come from the server, so the jump button refers to the tool by its index in
-    // currentTools rather than embedding the name in the onclick attribute.
-    const toolIdx = f.tool ? currentTools.findIndex(t => t.name === f.tool) : -1;
-    const guide = sevClass !== 'info' ? POISON_GUIDANCE[f.category] : null;
+// One finding, in the definitions card or the Returned Content card. `uid` is unique per render
+// and keys the rug-pull payload (see _rugPullStore).
+function renderFindingItem(f, uid) {
+  // Whitelist severity into a fixed literal before using it in an HTML attribute —
+  // f.severity only ever comes from our own fixed 'high'|'medium'|'low'|'info' literals
+  // today, but this keeps the attribute context safe even if that invariant is ever broken.
+  const sevClass = f.severity === 'high' ? 'high' : f.severity === 'medium' ? 'medium'
+    : f.severity === 'low' ? 'low' : 'info';
 
-    return `
-    <div class="poison-finding sev-${sevClass}" data-tool="${escHtml(f.tool || '')}">
+  let rugPullUi = '';
+  if (f.category === 'rug-pull' && f.rugPull) {
+    _rugPullStore[uid] = f.rugPull;
+    rugPullUi = renderRugPullReview(uid, f.rugPull);
+  }
+
+  // Names come from the server, so jump buttons refer to the item by its index rather than
+  // embedding the name in the onclick attribute.
+  const kind = findingKind(f);
+  const target = findingTarget(f);
+  let jump = '';
+  if (kind === 'tool' || kind === 'tool-result') {
+    const i = currentTools.findIndex(t => t.name === target);
+    if (i >= 0) jump = `<button class="poison-jump" onclick="jumpToTool(${i})" title="Open this tool">View tool →</button>`;
+  } else if (kind === 'resource' || kind === 'resource-content') {
+    const i = currentResources.findIndex(r => resourceLabel(r) === target);
+    if (i >= 0) jump = `<button class="poison-jump" onclick="jumpToResource(${i})" title="Open this resource">View resource →</button>`;
+  } else if (kind === 'prompt' || kind === 'prompt-content') {
+    const i = currentPrompts.findIndex(p => p.name === target);
+    if (i >= 0) jump = `<button class="poison-jump" onclick="jumpToPrompt(${i})" title="Open this prompt">View prompt →</button>`;
+  }
+  const guide = findingGuide(f);
+  const kindTag = kind !== 'tool' && kind !== 'connection' ? `<span class="poison-kind">${escHtml(FINDING_KIND_LABELS[kind])}</span>` : '';
+
+  return `
+    <div class="poison-finding sev-${sevClass}" data-tool="${escHtml(kind === 'tool' ? f.tool : '')}">
       <div class="poison-finding-head">
         <span class="poison-sev-tag">${escHtml(f.severity)}</span>
-        <span class="poison-tool-name">${escHtml(f.tool || 'Connection')}</span>
-        ${toolIdx >= 0 ? `<button class="poison-jump" onclick="jumpToTool(${toolIdx})" title="Open this tool's definition">View tool →</button>` : ''}
+        ${kindTag}
+        <span class="poison-tool-name">${escHtml(kind === 'tool' || kind === 'connection' ? findingSubject(f) : target)}</span>
+        ${jump}
         <span class="poison-category">${escHtml(POISON_CATEGORY_LABELS[f.category] || f.category)}</span>
       </div>
       <div class="poison-detail">${escHtml(f.detail)}</div>
@@ -4214,33 +4577,6 @@ function renderPoisoningCardBody(s) {
       </div>` : ''}
       ${rugPullUi}
     </div>`;
-  }).join('');
-
-  return `<div id="poison-card-body">
-    <div class="score-header">
-      <div class="score-grade" style="color:${g.color}">${g.grade}</div>
-      <div>
-        <div class="score-number">${s.overall}<span style="font-size:14px;font-weight:400;color:var(--text-dim)">/100</span></div>
-        <div style="font-size:11px;color:${g.color};margin-top:2px">${g.label}</div>
-      </div>
-      <div style="margin-left:auto;font-size:11px;color:var(--text-dim);align-self:flex-end">
-        heuristic scan · ${s.toolCount} tool${s.toolCount !== 1 ? 's' : ''}
-      </div>
-    </div>
-    ${findingsHtml
-      ? `<div class="poison-findings">${findingsHtml}</div>`
-      : `<div class="poison-clean">✓ No suspicious patterns detected</div>`}
-    <div class="poison-llm-row">
-      <span style="font-size:11px;color:var(--text-dim)">Heuristics catch known patterns only — for a deeper semantic check:</span>
-      <span style="display:flex;align-items:center;gap:8px">
-        ${claudeApiDisabled
-          ? `<button class="btn-count" disabled title="${escHtml('Deep scan is disabled on this deployment. Heuristic detection above still runs.')}">Deep scan with Claude API (disabled)</button>`
-          : `<button class="btn-count" id="poison-llm-btn" onclick="runLLMSecurityScan()">Deep scan with Claude API</button>`}
-        <span id="poison-llm-status" style="font-size:11px"></span>
-      </span>
-    </div>
-    <div id="poison-llm-results"></div>
-  </div>`;
 }
 
 function renderRugPullReview(rpId, rp) {
@@ -4495,8 +4831,8 @@ function _requiredRatio(tools) {
 // diff as a rug pull, but between two servers, e.g. staging and production or two versions).
 function renderCompareSecurity(dA, dB, urlA, urlB, authA, authB) {
   const toolsA = dA.success ? (dA.tools || []) : [], toolsB = dB.success ? (dB.tools || []) : [];
-  const sA = dA.success ? scanWithoutPinning(toolsA, { url: urlA, auth: authA }) : null;
-  const sB = dB.success ? scanWithoutPinning(toolsB, { url: urlB, auth: authB }) : null;
+  const sA = dA.success ? scanWithoutPinning(toolsA, { url: urlA, auth: authA }, { resources: dA.resources, prompts: dA.prompts }) : null;
+  const sB = dB.success ? scanWithoutPinning(toolsB, { url: urlB, auth: authB }, { resources: dB.resources, prompts: dB.prompts }) : null;
   if (!sA && !sB) return '';
 
   const count = (s, sev) => s ? s.findings.filter(f => f.severity === sev).length : null;
@@ -4521,7 +4857,7 @@ function renderCompareSecurity(dA, dB, urlA, urlB, authA, authB) {
 
   // Finding diff, keyed by tool + category + detail.
   const sevRank = { high: 0, medium: 1, low: 2, info: 3 };
-  const key = f => `${f.tool || ''}\u0000${f.category}\u0000${f.detail}`;
+  const key = f => `${findingSubject(f)}\u0000${f.category}\u0000${f.detail}`;
   const map = new Map();
   for (const [side, sc] of [['a', sA], ['b', sB]]) {
     (sc ? sc.findings : []).forEach(f => {
@@ -4536,7 +4872,7 @@ function renderCompareSecurity(dA, dB, urlA, urlB, authA, authB) {
   const status = e => e.a && e.b ? '<span class="cmp-sec-status">Both</span>'
     : e.a ? '<span class="cmp-sec-status cmp-sec-a">A only</span>' : '<span class="cmp-sec-status cmp-sec-b">B only</span>';
   const findingRows = entries.map(e => `<tr>
-      <td><b>${escHtml(e.f.tool || 'Connection')}</b> · ${escHtml(POISON_CATEGORY_LABELS[e.f.category] || e.f.category)}
+      <td><b>${escHtml(findingSubject(e.f))}</b> · ${escHtml(POISON_CATEGORY_LABELS[e.f.category] || e.f.category)}
         <div class="cmp-sec-detail">${escHtml(e.f.detail)}</div></td>
       <td>${sevTag(e.a)}</td><td>${sevTag(e.b)}</td><td>${status(e)}</td></tr>`).join('');
 

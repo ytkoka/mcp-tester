@@ -14,6 +14,7 @@
 ## What it catches
 
 - 🕵️ **Tool poisoning** — hidden Unicode / ASCII smuggling, prompt-injection phrasing, fake `<system>` tags, credential-exfiltration hints, hidden HTML comments
+- 📥 **Injection in returned content** — tool results, resource contents and prompt messages checked for instructions aimed at the agent (indirect prompt injection)
 - 🔄 **Rug pulls** — tool definitions silently changed since you last approved them, shown as a line-by-line diff
 - 👥 **Tool shadowing** — one server listing two or more tools under the same name, so a client may call a definition you never reviewed
 - 🧠 **Semantic deep scan** (optional) — Claude-powered review that helps catch paraphrased attacks heuristics miss
@@ -62,7 +63,7 @@ No install? Use the [live demo](https://mcp-tester-gsei.onrender.com) (free tier
 
 ## Security checks
 
-After connecting, a **Tool Poisoning Risk** card appears below the LLM Readiness Score. It scans every tool's name, description, and input schema for signs of an [MCP tool poisoning attack](https://invariantlabs.ai/blog/mcp-security-notification-tool-poisoning-attacks) — hidden or manipulative instructions embedded in a tool definition that try to steer the calling LLM agent rather than describe the tool itself.
+After connecting, a **Tool Poisoning Risk** card appears below the LLM Readiness Score. It scans every tool's name, description, and input schema — and the name, URI and description of every resource and prompt — for signs of an [MCP tool poisoning attack](https://invariantlabs.ai/blog/mcp-security-notification-tool-poisoning-attacks) — hidden or manipulative instructions embedded in a tool definition that try to steer the calling LLM agent rather than describe the tool itself.
 
 ### Heuristic checks (run automatically, no API key needed)
 
@@ -79,6 +80,12 @@ After connecting, a **Tool Poisoning Risk** card appears below the LLM Readiness
 Each finding is high/medium/low severity; the **Overall Score** starts at 100 and is docked per finding (high −30, medium −12, low −5), graded A–F the same way as the [Readiness Score](docs/readiness-score.md).
 
 Each finding shows the matched text highlighted, with invisible characters made visible (Unicode Tag characters are decoded to the text they hide), plus what it means for an agent and what to do. Tools with findings are badged in the tool list, which can be filtered to flagged tools only, and running a tool with a high-severity finding asks for confirmation first.
+
+### Returned content (indirect prompt injection)
+
+What a tool returns, a resource contains, or a prompt expands to goes into the agent's context, so an instruction hidden there steers the model just like a poisoned definition. Whenever you run a tool, read a resource or get a prompt, the response is checked with the same patterns, and a note above the result says what was found. The **Returned Content** card in the Security tab lists every finding, and **Read all resources & prompts** reads every resource and gets every prompt without required arguments in one go (tools are never run automatically, since a call can have side effects).
+
+Ordinary content is noisier than a definition, so HTML comments and base64 blobs are not flagged there, and exfiltration phrasing is medium rather than high. These findings are not counted in the score, because they depend on which calls you made and with which arguments; a high one still sets the verdict.
 
 ### Rug pull detection
 
