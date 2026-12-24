@@ -13,6 +13,13 @@
 })();
 </script>
 <style>
+/* Severity palette: every security surface (verdict, chips, tabs, badges, findings) uses these. */
+:root {
+  --sev-high: var(--error);           --sev-high-text: var(--error-text);
+  --sev-medium: var(--warning-strong); --sev-medium-text: var(--warning-text-medium);
+  --sev-low: var(--warning);           --sev-low-text: var(--warning-text-low);
+  --sev-ok: var(--success);
+}
 :root {
   --bg: #0d1117;
   --surface: #161b22;
@@ -212,7 +219,11 @@ select option { background: var(--surface2); }
   cursor: pointer; user-select: none;
 }
 .tool-header:hover { background: var(--surface2); }
-.tool-icon { font-size: 14px; flex-shrink: 0; }
+.tool-icon { flex-shrink: 0; display: inline-flex; color: var(--text-muted); }
+.ic { vertical-align: -2px; flex-shrink: 0; }
+.alert-icon { display: inline-flex; color: var(--error); }
+.empty-state .icon .ic { color: var(--text-dim); }
+.theme-toggle .ic { vertical-align: middle; }
 .tool-name { font-weight: 600; font-family: monospace; font-size: 13px; flex: 1; }
 .tool-meta { display: flex; align-items: center; gap: 8px; }
 .token-badge {
@@ -369,17 +380,30 @@ details summary::-webkit-details-marker { display: none; }
 .step-spin { width: 12px; height: 12px; flex-shrink: 0; }
 .step-note { margin-left: auto; font-size: 11px; color: var(--text-dim); font-family: "SF Mono","Fira Code",monospace; }
 
+/* Compare: security */
+.cmp-sec-sub { font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-dim); font-weight: 600; margin: 16px 0 6px; }
+.cmp-sec-table td:first-child { width: auto; color: var(--text); }
+.cmp-sec-table th:not(:first-child), .cmp-sec-table td:not(:first-child) { width: 84px; white-space: nowrap; }
+.cmp-sec-detail { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.cmp-sec-status { font-size: 10.5px; color: var(--text-muted); white-space: nowrap; }
+.cmp-sec-a { color: var(--accent); font-weight: 600; }
+.cmp-sec-b { color: var(--success); font-weight: 600; }
+.cmp-sec-empty { font-size: 12px; color: var(--text-dim); }
+.cmp-def-diff { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 10px; margin-bottom: 6px; font-size: 12px; }
+.cmp-def-diff summary { cursor: pointer; list-style: revert; }
+.cmp-def-diff summary span { color: var(--text-muted); margin-left: 6px; }
+
 /* Per-tool risk */
 .risk-badge { font-size: 10.5px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid transparent; background: var(--surface2); color: var(--text-muted); white-space: nowrap; }
 button.risk-badge { cursor: pointer; font-family: inherit; }
 button.risk-badge:hover { border-color: currentColor; }
-.risk-high   { background: rgba(248,81,73,0.15);  color: var(--error-text); }
-.risk-medium { background: rgba(227,112,10,0.15); color: var(--warning-text-medium); }
-.risk-low    { background: rgba(210,153,34,0.15); color: var(--warning-text-low); }
-.risk-ok     { background: transparent; color: var(--success); font-weight: 500; }
+.risk-high   { background: color-mix(in srgb, var(--sev-high) 15%, transparent); color: var(--sev-high-text); }
+.risk-medium { background: color-mix(in srgb, var(--sev-medium) 15%, transparent); color: var(--sev-medium-text); }
+.risk-low    { background: color-mix(in srgb, var(--sev-low) 15%, transparent); color: var(--sev-low-text); }
+.risk-ok     { background: transparent; color: var(--sev-ok); font-weight: 500; }
 .risk-filter { display: inline-flex; align-items: center; gap: 5px; margin: 0; font-size: 11.5px; color: var(--text-muted); cursor: pointer; white-space: nowrap; }
 .risk-filter input { width: auto; margin: 0; }
-.ptab-risk { font-size: 10.5px; font-weight: 600; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: rgba(248,81,73,0.15); color: var(--error-text); }
+.ptab-risk { font-size: 10.5px; font-weight: 600; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: color-mix(in srgb, var(--sev-high) 15%, transparent); color: var(--sev-high-text); }
 
 /* Header scope line */
 .brand-icon { flex-shrink: 0; }
@@ -409,11 +433,15 @@ button.risk-badge:hover { border-color: currentColor; }
   background: var(--surface); border: 1px solid var(--border); border-left-width: 4px;
   border-radius: var(--radius); padding: 16px 18px;
 }
-.verdict-high    { border-color: var(--error);   background: linear-gradient(90deg, rgba(248,81,73,0.12), var(--surface) 60%); }
-.verdict-medium  { border-color: var(--warning-strong); background: linear-gradient(90deg, rgba(227,112,10,0.10), var(--surface) 60%); }
-.verdict-low     { border-color: var(--warning); }
-.verdict-ok      { border-color: var(--success); }
+.verdict-high    { border-color: var(--sev-high);   background: linear-gradient(90deg, color-mix(in srgb, var(--sev-high) 12%, transparent), var(--surface) 60%); }
+.verdict-medium  { border-color: var(--sev-medium); background: linear-gradient(90deg, color-mix(in srgb, var(--sev-medium) 10%, transparent), var(--surface) 60%); }
+.verdict-low     { border-color: var(--sev-low); }
+.verdict-ok      { border-color: var(--sev-ok); }
 .verdict-pending, .verdict-none { border-left-color: var(--border-hover); }
+.verdict-high .verdict-grade   { color: var(--sev-high);   border-color: var(--sev-high); }
+.verdict-medium .verdict-grade { color: var(--sev-medium); border-color: var(--sev-medium); }
+.verdict-low .verdict-grade    { color: var(--sev-low);    border-color: var(--sev-low); }
+.verdict-ok .verdict-grade     { color: var(--sev-ok);     border-color: var(--sev-ok); }
 .verdict-grade {
   width: 64px; height: 64px; border-radius: 12px; border: 2px solid var(--border);
   display: flex; align-items: center; justify-content: center;
@@ -423,10 +451,10 @@ button.risk-badge:hover { border-color: currentColor; }
 .verdict-sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; line-height: 1.5; }
 .vchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .vchip { font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 10px; background: var(--surface2); color: var(--text-muted); }
-.vchip-high   { background: rgba(248,81,73,0.15);  color: var(--error-text); }
-.vchip-medium { background: rgba(227,112,10,0.15); color: var(--warning-text-medium); }
-.vchip-low    { background: rgba(210,153,34,0.15); color: var(--warning-text-low); }
-.vchip-ok     { background: rgba(63,185,80,0.13);  color: var(--success); }
+.vchip-high   { background: color-mix(in srgb, var(--sev-high) 15%, transparent); color: var(--sev-high-text); }
+.vchip-medium { background: color-mix(in srgb, var(--sev-medium) 15%, transparent); color: var(--sev-medium-text); }
+.vchip-low    { background: color-mix(in srgb, var(--sev-low) 15%, transparent); color: var(--sev-low-text); }
+.vchip-ok     { background: color-mix(in srgb, var(--sev-ok) 13%, transparent); color: var(--sev-ok); }
 .vcoverage { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
 .vcov {
   background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -450,9 +478,9 @@ button.risk-badge:hover { border-color: currentColor; }
 .rtab:hover { color: var(--text); }
 .rtab.active { color: var(--text); border-bottom-color: var(--accent); }
 .rtab-badge { font-size: 10.5px; font-weight: 600; padding: 0 6px; border-radius: 8px; margin-left: 4px; background: var(--surface2); color: var(--text-muted); }
-.rtab-badge-high { background: rgba(248,81,73,0.18);  color: var(--error-text); }
-.rtab-badge-warn { background: rgba(227,112,10,0.18); color: var(--warning-text-medium); }
-.rtab-badge-ok   { background: rgba(63,185,80,0.15);  color: var(--success); }
+.rtab-badge-high { background: color-mix(in srgb, var(--sev-high) 18%, transparent); color: var(--sev-high-text); }
+.rtab-badge-warn { background: color-mix(in srgb, var(--sev-medium) 18%, transparent); color: var(--sev-medium-text); }
+.rtab-badge-ok   { background: color-mix(in srgb, var(--sev-ok) 15%, transparent); color: var(--sev-ok); }
 .rtab-actions { margin-left: auto; display: flex; gap: 6px; padding-bottom: 6px; }
 .rpanel { display: none; flex-direction: column; gap: 16px; }
 .rpanel.active { display: flex; }
@@ -465,7 +493,7 @@ button.risk-badge:hover { border-color: currentColor; }
 .resource-card:hover { border-color: var(--border-hover); }
 .resource-header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; user-select: none; }
 .resource-header:hover { background: var(--surface2); }
-.resource-icon { font-size: 14px; flex-shrink: 0; }
+.resource-icon { flex-shrink: 0; display: inline-flex; color: var(--text-muted); }
 .resource-name { font-weight: 600; font-family: monospace; font-size: 13px; flex: 1; }
 .mime-badge {
   font-size: 10px; padding: 2px 6px; border-radius: 20px;
@@ -485,7 +513,7 @@ button.risk-badge:hover { border-color: currentColor; }
 .prompt-card:hover { border-color: var(--border-hover); }
 .prompt-header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; user-select: none; }
 .prompt-header:hover { background: var(--surface2); }
-.prompt-icon { font-size: 14px; flex-shrink: 0; }
+.prompt-icon { flex-shrink: 0; display: inline-flex; color: var(--text-muted); }
 .prompt-name { font-weight: 600; font-family: monospace; font-size: 13px; flex: 1; }
 .arg-count-badge { font-size: 11px; color: var(--text-dim); background: var(--surface2); padding: 2px 6px; border-radius: 20px; border: 1px solid var(--border); }
 .prompt-body { border-top: 1px solid var(--border); padding: 12px 14px; display: none; }
@@ -616,16 +644,16 @@ button.risk-badge:hover { border-color: currentColor; }
 /* ── Tool Poisoning Risk Card ─────────────────────────────────── */
 .poison-findings { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .poison-finding { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; }
-.poison-finding.sev-high   { border-color: rgba(248,81,73,0.35);  background: rgba(248,81,73,0.06); }
-.poison-finding.sev-medium { border-color: rgba(227,112,10,0.35); background: rgba(227,112,10,0.06); }
-.poison-finding.sev-low    { border-color: rgba(210,180,50,0.35); background: rgba(210,180,50,0.06); }
+.poison-finding.sev-high   { border-color: color-mix(in srgb, var(--sev-high) 35%, transparent); background: color-mix(in srgb, var(--sev-high) 6%, transparent); }
+.poison-finding.sev-medium { border-color: color-mix(in srgb, var(--sev-medium) 35%, transparent); background: color-mix(in srgb, var(--sev-medium) 6%, transparent); }
+.poison-finding.sev-low    { border-color: color-mix(in srgb, var(--sev-low) 35%, transparent); background: color-mix(in srgb, var(--sev-low) 6%, transparent); }
 .poison-finding.sev-info   { border-color: var(--border); background: rgba(88,166,255,0.05); }
 .poison-finding-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
 .poison-sev-tag { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em;
   padding: 1px 6px; border-radius: 999px; }
-.sev-high   .poison-sev-tag { background: rgba(248,81,73,0.18);  color: var(--error-text); }
-.sev-medium .poison-sev-tag { background: rgba(227,112,10,0.18); color: var(--warning-text-medium); }
-.sev-low    .poison-sev-tag { background: rgba(210,180,50,0.18); color: var(--warning-text-low); }
+.sev-high   .poison-sev-tag { background: color-mix(in srgb, var(--sev-high) 18%, transparent); color: var(--sev-high-text); }
+.sev-medium .poison-sev-tag { background: color-mix(in srgb, var(--sev-medium) 18%, transparent); color: var(--sev-medium-text); }
+.sev-low    .poison-sev-tag { background: color-mix(in srgb, var(--sev-low) 18%, transparent); color: var(--sev-low-text); }
 .sev-info   .poison-sev-tag { background: rgba(88,166,255,0.15); color: var(--accent); }
 .poison-tool-name { font-weight: 600; color: var(--text); }
 .poison-category { color: var(--text-dim); font-size: 11px; margin-left: auto; }
@@ -633,12 +661,12 @@ button.risk-badge:hover { border-color: currentColor; }
 .poison-snippet { display: block; margin-top: 4px; padding: 4px 6px; background: var(--surface2);
   border-radius: 4px; font-family: monospace; font-size: 11px; color: var(--text-dim);
   white-space: pre-wrap; word-break: break-all; }
-.poison-hit { background: rgba(248,81,73,0.28); color: var(--text); border-radius: 2px; padding: 0 1px; }
-.sev-medium .poison-hit { background: rgba(227,112,10,0.28); }
-.sev-low .poison-hit, .sev-info .poison-hit { background: rgba(210,153,34,0.25); }
+.poison-hit { background: color-mix(in srgb, var(--sev-high) 28%, transparent); color: var(--text); border-radius: 2px; padding: 0 1px; }
+.sev-medium .poison-hit { background: color-mix(in srgb, var(--sev-medium) 28%, transparent); }
+.sev-low .poison-hit, .sev-info .poison-hit { background: color-mix(in srgb, var(--sev-low) 25%, transparent); }
 .zw { display: inline-block; font-size: 9.5px; font-weight: 700; padding: 0 4px; margin: 0 1px; border-radius: 3px;
-  background: var(--warning-strong); color: #fff; font-family: "SF Mono","Fira Code",monospace; word-break: break-word; }
-.zw-tag { background: var(--error); }
+  background: var(--sev-medium); color: #fff; font-family: "SF Mono","Fira Code",monospace; word-break: break-word; }
+.zw-tag { background: var(--sev-high); }
 .poison-jump { font-size: 10.5px; padding: 1px 7px; border-radius: 10px; cursor: pointer;
   border: 1px solid var(--border); background: var(--surface); color: var(--accent); }
 .poison-jump:hover { border-color: var(--accent); }
@@ -744,7 +772,7 @@ button.risk-badge:hover { border-color: currentColor; }
   <h1>MCP Security Scanner</h1>
   <span class="badge">v0.1</span>
   <span class="header-scope">Heuristic checks + rug-pull pinning · not a security audit</span>
-  <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" aria-label="Toggle dark / light mode" title="Toggle dark / light mode">🌙</button>
+  <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" aria-label="Toggle dark / light mode" title="Toggle dark / light mode"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
 </header>
 
 <div class="layout">
@@ -825,7 +853,7 @@ button.risk-badge:hover { border-color: currentColor; }
       </div>
 
       <div class="divider"></div>
-      <button class="btn-compare-toggle" onclick="toggleCompareMode()">⚡ Compare Two Servers</button>
+      <button class="btn-compare-toggle" onclick="toggleCompareMode()"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v13M7 17l-3-3M7 17l3-3M17 20V7M17 7l-3 3M17 7l3 3"/></svg> Compare Two Servers</button>
 
     </div>
 
@@ -895,7 +923,7 @@ button.risk-badge:hover { border-color: currentColor; }
 
       <div class="divider"></div>
 
-      <button class="btn btn-primary" id="cmp-run-btn" onclick="runComparison()">⚡ Run Comparison</button>
+      <button class="btn btn-primary" id="cmp-run-btn" onclick="runComparison()"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v13M7 17l-3-3M7 17l3-3M17 20V7M17 7l-3 3M17 7l3 3"/></svg> Run Comparison</button>
       <div id="cmp-status" style="font-size:12px;color:var(--text-muted);text-align:center;min-height:16px"></div>
 
     </div>
@@ -923,6 +951,24 @@ button.risk-badge:hover { border-color: currentColor; }
 <div id="copy-toast">Copied ✓</div>
 
 <script>
+// ── Icons ────────────────────────────────────────────────────────
+// Line icons drawn in currentColor, in place of emoji (which render differently on every
+// platform). A function declaration, so it can be used from anywhere in the script.
+function icon(name, size = 14) {
+  const paths = {
+    moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    compare: '<path d="M7 4v13M7 17l-3-3M7 17l3-3M17 20V7M17 7l-3 3M17 7l3 3"/>',
+    alert: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.01"/>',
+    tool: '<path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5a4 4 0 0 1-2-2z"/>',
+    file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5 5h14l2 8v6H3v-6z"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
+  }[name] || '';
+  return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+
 // ── Theme ────────────────────────────────────────────────────────
 // data-theme itself is set synchronously in <head> (before first paint) to avoid a flash;
 // this just keeps the toggle button's icon/label in sync with whatever is active.
@@ -930,7 +976,7 @@ function applyThemeIcon() {
   const btn = document.getElementById('theme-toggle');
   if (!btn) return;
   const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-  btn.textContent = isLight ? '☀️' : '🌙';
+  btn.innerHTML = icon(isLight ? 'sun' : 'moon', 15);
   btn.title = isLight ? 'Switch to dark mode' : 'Switch to light mode';
 }
 function toggleTheme() {
@@ -1661,7 +1707,7 @@ function applyAccurateTokens(data, provider) {
 function showError(msg, type) {
   document.getElementById('main').innerHTML = `
     <div class="alert alert-error">
-      <span>⚠️</span>
+      <span class="alert-icon">${icon('alert', 18)}</span>
       <div><strong>${type ? escHtml(type) + ': ' : ''}Connection Error</strong>
       <pre style="margin-top:6px">${escHtml(msg)}</pre></div>
     </div>`;
@@ -1771,6 +1817,7 @@ function renderResults(data, roundtripMs) {
       <span class="rtab-actions">
         <button class="btn-sm" id="export-report-md-btn" onclick="exportReport('markdown')" title="Export the scan report as Markdown">Report (Markdown)</button>
         <button class="btn-sm" id="export-report-json-btn" onclick="exportReport('json')" title="Export the scan report as JSON">Report (JSON)</button>
+        <button class="btn-sm" id="export-report-sarif-btn" onclick="exportReport('sarif')" title="Export findings as SARIF 2.1.0 for code-scanning tools">SARIF</button>
       </span>
     </div>
 
@@ -2015,7 +2062,7 @@ function renderResourceList(resources) {
   const list = document.getElementById('resources-list');
   if (!list) return;
   if (!resources.length) {
-    list.innerHTML = '<div class="empty-state"><div class="icon">📭</div><p>This server exposes no resources</p></div>';
+    list.innerHTML = `<div class="empty-state"><div class="icon">${icon('inbox', 40)}</div><p>This server exposes no resources</p></div>`;
     return;
   }
   list.innerHTML = '';
@@ -2034,7 +2081,7 @@ function buildResourceCard(resource, idx) {
   card.className = 'resource-card';
   card.innerHTML = `
     <div class="resource-header" onclick="toggleResource(this)">
-      <span class="resource-icon">📄</span>
+      <span class="resource-icon">${icon('file')}</span>
       <span class="resource-name">${escHtml(resource.name || resource.uri)}</span>
       <div class="tool-meta">
         ${resource.mimeType ? `<span class="mime-badge">${escHtml(resource.mimeType)}</span>` : ''}
@@ -2156,7 +2203,7 @@ function renderPromptList(prompts) {
   const list = document.getElementById('prompts-list');
   if (!list) return;
   if (!prompts.length) {
-    list.innerHTML = '<div class="empty-state"><div class="icon">💬</div><p>This server exposes no prompts</p></div>';
+    list.innerHTML = `<div class="empty-state"><div class="icon">${icon('chat', 40)}</div><p>This server exposes no prompts</p></div>`;
     return;
   }
   list.innerHTML = '';
@@ -2196,7 +2243,7 @@ function buildPromptCard(prompt, idx) {
   card.className = 'prompt-card';
   card.innerHTML = `
     <div class="prompt-header" onclick="togglePrompt(this)">
-      <span class="prompt-icon">💬</span>
+      <span class="prompt-icon">${icon('chat')}</span>
       <span class="prompt-name">${escHtml(prompt.name)}</span>
       <div class="tool-meta">
         ${args.length ? `<span class="arg-count-badge">${args.length} arg${args.length > 1 ? 's' : ''}</span>` : ''}
@@ -2342,7 +2389,7 @@ function buildToolCard(tool, idx) {
   card.dataset.tool = tool.name;
   card.innerHTML = `
     <div class="tool-header" onclick="toggleTool(this)">
-      <span class="tool-icon">🔧</span>
+      <span class="tool-icon">${icon('tool')}</span>
       <span class="tool-name">${escHtml(tool.name)}</span>
       <div class="tool-meta">
         <span class="risk-slot">${riskBadgeHtml(tool.name, ciIdx)}</span>
@@ -2410,7 +2457,8 @@ function showToast(msg) {
 // is included. See sanitizeUrlForReport() and currentAuthTypeLabel() below.
 
 const MCP_TESTER_VERSION = '0.1.5';
-const REPORT_FORMAT_VERSION = '1.0';
+// 1.1 adds verdict, scan_coverage, and evidence / recommendation on each finding.
+const REPORT_FORMAT_VERSION = '1.1';
 
 const REPORT_DISCLAIMER = `This report was generated automatically by mcp-tester
 (https://github.com/ytkoka/mcp-tester, v${MCP_TESTER_VERSION}) and reflects a single snapshot
@@ -2488,10 +2536,18 @@ async function buildReportData() {
     severity: (f.severity || '').toUpperCase(),
     tool: f.tool || null,
     category: POISON_CATEGORY_LABELS[f.category] || f.category,
+    category_id: f.category,
     // Rug-pull findings get the same on-screen caveat appended, so a report shared outside
     // the app doesn't read as a flat accusation — see RUG_PULL_CAVEAT.
     description: f.category === 'rug-pull' ? `${f.detail || ''} ${RUG_PULL_CAVEAT}` : (f.detail || ''),
+    // Invisible characters are spelled out so the evidence survives copy/paste and viewers
+    // that would render it invisibly again.
+    evidence: f.snippet ? visibleTextPlain(f.snippet) : null,
+    recommendation: f.severity !== 'info' && POISON_GUIDANCE[f.category] ? POISON_GUIDANCE[f.category].action : null,
   }));
+  const v = verdictFor(poison);
+  const flaggedTools = new Set(poison.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool));
+  const rugPulls = poison.findings.filter(f => f.category === 'rug-pull').length;
   const deepFindings = lastDeepScanResult
     ? lastDeepScanResult.findings
         .filter(f => f.risk && f.risk !== 'none')
@@ -2529,6 +2585,23 @@ async function buildReportData() {
         { name: 'Schema specificity',  score: scoreS.dims.specificity, weight: 0.15 },
       ],
     } : null,
+    verdict: {
+      grade: poisonG.grade,
+      score: poison.overall,
+      level: v.tone,
+      title: v.title,
+      summary: v.sub,
+      counts: v.n,
+      tools_with_findings: flaggedTools.size,
+      tools_total: currentTools.length,
+    },
+    scan_coverage: {
+      heuristic_categories: 6,
+      rug_pull: !poison.pinnedBefore ? 'first scan of this URL: definitions pinned'
+        : rugPulls ? `${rugPulls} definition(s) changed since last scan` : 'matches the pinned definitions',
+      auth_transport: connectionSecuritySummary(currentConnection),
+      deep_scan: lastDeepScanResult ? `run (model: ${lastDeepScanResult.model})` : 'not run',
+    },
     poisoning: {
       grade: poisonG.grade,
       score: poison.overall,
@@ -2551,7 +2624,7 @@ function mdCode(s) {
 function renderReportMarkdown(report) {
   const srv = report.server;
   const lines = [];
-  lines.push(`# MCP Server Report: ${srv.name || 'Unknown Server'}`);
+  lines.push(`# MCP Security Report: ${srv.name || 'Unknown Server'}`);
   lines.push('');
   lines.push(`- **URL**: ${srv.url || '—'}`);
   lines.push(`- **Protocol**: ${srv.protocol || '—'}`);
@@ -2562,7 +2635,41 @@ function renderReportMarkdown(report) {
   lines.push(`- **Generated by**: mcp-tester v${report.mcp_tester_version}`);
   lines.push('');
 
-  lines.push('## Summary');
+  const vd = report.verdict;
+  lines.push(`## Verdict: ${vd.grade} (${vd.score}/100)`);
+  lines.push(`**${vd.title}**`);
+  lines.push('');
+  lines.push(vd.summary);
+  lines.push('');
+  lines.push(`- Findings: High ${vd.counts.high} · Medium ${vd.counts.medium} · Low ${vd.counts.low}`);
+  lines.push(`- Tools with findings: ${vd.tools_with_findings} of ${vd.tools_total}`);
+  lines.push('');
+  lines.push('### Scan coverage');
+  lines.push(`- Heuristic checks: ${report.scan_coverage.heuristic_categories} categories`);
+  lines.push(`- Rug pull: ${report.scan_coverage.rug_pull}`);
+  lines.push(`- Auth & transport: ${report.scan_coverage.auth_transport}`);
+  lines.push(`- Deep scan: ${report.scan_coverage.deep_scan}`);
+  lines.push('');
+
+  lines.push('## Security findings');
+  if (report.poisoning.findings.length) {
+    for (const sev of ['HIGH', 'MEDIUM', 'LOW', 'INFO']) {
+      const group = report.poisoning.findings.filter(f => f.severity === sev);
+      if (!group.length) continue;
+      lines.push(`### ${sev[0] + sev.slice(1).toLowerCase()} (${group.length})`);
+      for (const f of group) {
+        lines.push(`- ${f.tool ? mdCode(f.tool) : '**Connection**'} · ${mdCell(f.category)}: ${mdCell(f.description)}`);
+        if (f.evidence) lines.push(`  - Evidence: ${mdCode(mdCell(f.evidence))}`);
+        if (f.recommendation) lines.push(`  - What to do: ${mdCell(f.recommendation)}`);
+      }
+      lines.push('');
+    }
+  } else {
+    lines.push('No issues found by the heuristic scan. This does not prove the server is safe.');
+    lines.push('');
+  }
+
+  lines.push('## Server summary');
   lines.push(`- Tools: ${report.tokens.tool_count}`);
   lines.push(`- Tool tokens: ${fmtNum(report.tokens.tool_tokens)} (provider: ${report.tokens.provider})`);
   lines.push(`- Est. per request: ${fmtNum(report.tokens.est_per_request)}`);
@@ -2571,7 +2678,7 @@ function renderReportMarkdown(report) {
   const scanNote = report.poisoning.scan_type === 'heuristic+deep'
     ? `heuristic + deep scan (Claude API, model: ${report.poisoning.deep_scan_model})`
     : 'heuristic scan';
-  lines.push(`- Tool Poisoning Risk: ${report.poisoning.grade} (${report.poisoning.score}/100) — ${scanNote}`);
+  lines.push(`- Security score: ${report.poisoning.grade} (${report.poisoning.score}/100), ${scanNote}`);
   lines.push('');
 
   if (report.readiness) {
@@ -2581,15 +2688,6 @@ function renderReportMarkdown(report) {
     for (const d of report.readiness.dimensions) lines.push(`| ${mdCell(d.name)} | ${d.score} | ${Math.round(d.weight * 100)}% |`);
     lines.push('');
   }
-
-  lines.push('## Tool Poisoning findings');
-  if (report.poisoning.findings.length) {
-    for (const f of report.poisoning.findings)
-      lines.push(`- **${mdCell(f.severity)}** ${f.tool ? mdCode(f.tool) + ' ' : ''}(${mdCell(f.category)}) — ${mdCell(f.description)}`);
-  } else {
-    lines.push('No suspicious patterns detected.');
-  }
-  lines.push('');
 
   if (report.tools.length) {
     lines.push('## Tools');
@@ -2619,9 +2717,59 @@ function downloadBlob(content, filename, mimeType) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// SARIF 2.1.0 for tools that consume static-analysis results. Findings have logical
+// locations (server URL / tool name) only: there is no source file to point at.
+const SARIF_LEVEL = { HIGH: 'error', MEDIUM: 'warning', LOW: 'note', INFO: 'note' };
+function renderReportSarif(report) {
+  const ruleIds = new Map();
+  const ruleFor = f => {
+    const id = `mcp-tester/${f.category_id || 'llm-analysis'}`;
+    if (!ruleIds.has(id)) {
+      const g = POISON_GUIDANCE[f.category_id] || null;
+      ruleIds.set(id, {
+        id,
+        name: (f.category || 'LLM analysis').replace(/[^A-Za-z0-9]+/g, ''),
+        shortDescription: { text: f.category || 'LLM analysis' },
+        ...(g ? { fullDescription: { text: g.impact }, help: { text: g.action } } : {}),
+      });
+    }
+    return id;
+  };
+  const results = report.poisoning.findings.map(f => ({
+    ruleId: ruleFor(f),
+    level: SARIF_LEVEL[f.severity] || 'note',
+    message: { text: f.description || f.category },
+    locations: [{
+      logicalLocations: [f.tool
+        ? { name: f.tool, fullyQualifiedName: `${report.server.url}#tool/${f.tool}`, kind: 'function' }
+        : { name: 'connection', fullyQualifiedName: report.server.url, kind: 'module' }],
+    }],
+    properties: {
+      severity: f.severity.toLowerCase(),
+      ...(f.evidence ? { evidence: f.evidence } : {}),
+      ...(f.recommendation ? { recommendation: f.recommendation } : {}),
+    },
+  }));
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [{
+      tool: { driver: {
+        name: 'mcp-tester',
+        informationUri: 'https://github.com/ytkoka/mcp-tester',
+        version: report.mcp_tester_version,
+        rules: [...ruleIds.values()],
+      } },
+      invocations: [{ executionSuccessful: true, endTimeUtc: report.inspected_at }],
+      results,
+      properties: { server: report.server, verdict: report.verdict, scan_coverage: report.scan_coverage, disclaimer: report.disclaimer },
+    }],
+  };
+}
+
 async function exportReport(format) {
   if (!currentConnection || !lastConnectData) return; // nothing inspected yet — no-op
-  const btnId = format === 'markdown' ? 'export-report-md-btn' : 'export-report-json-btn';
+  const btnId = { markdown: 'export-report-md-btn', json: 'export-report-json-btn', sarif: 'export-report-sarif-btn' }[format];
   const btn = document.getElementById(btnId);
   const original = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = 'Generating…'; }
@@ -2631,10 +2779,12 @@ async function exportReport(format) {
     const filenameBase = `mcp-report-${slugForFilename(report.server.name)}-${dateStampForFilename(report.inspected_at)}`;
     if (format === 'markdown') {
       downloadBlob(renderReportMarkdown(report), `${filenameBase}.md`, 'text/markdown');
+    } else if (format === 'sarif') {
+      downloadBlob(JSON.stringify(renderReportSarif(report), null, 2), `${filenameBase}.sarif`, 'application/sarif+json');
     } else {
       downloadBlob(JSON.stringify(report, null, 2), `${filenameBase}.json`, 'application/json');
     }
-    showToast(`✓ ${format === 'markdown' ? 'Markdown' : 'JSON'} report downloaded`);
+    showToast(`✓ ${{ markdown: 'Markdown', json: 'JSON', sarif: 'SARIF' }[format]} report downloaded`);
   } catch (e) {
     showToast(`✗ Export failed: ${e.message || e}`);
   } finally {
@@ -3398,6 +3548,17 @@ function renderVisibleText(str) {
   return out + escHtml(str.slice(last));
 }
 
+// Plain-text counterpart of renderVisibleText, for exported reports.
+function visibleTextPlain(str) {
+  return String(str)
+    .replace(/[\u{E0000}-\u{E007F}]+/gu, run => `[hidden text: ${Array.from(run).map(c => {
+      const cp = c.codePointAt(0) - 0xE0000;
+      return cp >= 0x20 && cp < 0x7f ? String.fromCharCode(cp) : '';
+    }).join('')}]`)
+    .replace(/[\u200b\u200c\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069\ufe00-\ufe0e]/gu,
+      c => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`);
+}
+
 function renderFindingSnippet(f) {
   if (f.snippetParts) {
     const p = f.snippetParts;
@@ -3711,7 +3872,19 @@ function connectionSecuritySummary(conn) {
   return `${transport} · ${auth}`;
 }
 
-async function scanToolPoisoning(tools, serverUrl, conn) {
+const SEVERITY_DEDUCTION = { high: 30, medium: 12, low: 5, info: 0 };
+function _scoreFindings(findings) {
+  return Math.max(0, 100 - findings.reduce((sum, f) => sum + (SEVERITY_DEDUCTION[f.severity] || 0), 0));
+}
+
+// Heuristic + auth checks only: no rug-pull comparison, so it never reads or writes the pins.
+// Used by Compare Mode, where pinning either server would be a side effect of comparing.
+function scanWithoutPinning(tools, conn) {
+  const findings = [..._heuristicFindings(tools), ...(conn ? scanConnectionSecurity(conn) : [])];
+  return { overall: _scoreFindings(findings), findings, toolCount: tools.length, pinnedBefore: false };
+}
+
+function _heuristicFindings(tools) {
   const findings = [];
   tools.forEach(t => {
     let schemaText = '';
@@ -3728,16 +3901,15 @@ async function scanToolPoisoning(tools, serverUrl, conn) {
 
     [...otherFindings, ...authorityFindings].forEach(f => findings.push({ ...f, tool: t.name }));
   });
+  return findings;
+}
 
+async function scanToolPoisoning(tools, serverUrl, conn) {
+  const findings = _heuristicFindings(tools);
   const pinnedBefore = !!(serverUrl && _loadToolSnapshots()[serverUrl]);
   findings.push(...await checkRugPull(tools, serverUrl));
   if (conn && conn.url === serverUrl) findings.push(...scanConnectionSecurity(conn));
-
-  const sevScore = { high: 30, medium: 12, low: 5, info: 0 };
-  const deduction = findings.reduce((sum, f) => sum + (sevScore[f.severity] || 0), 0);
-  const overall = Math.max(0, 100 - deduction);
-
-  return { overall, findings, toolCount: tools.length, pinnedBefore };
+  return { overall: _scoreFindings(findings), findings, toolCount: tools.length, pinnedBefore };
 }
 
 function poisonGrade(v) {
@@ -3867,7 +4039,7 @@ function renderVerdict(s) {
     ? `<div class="vcov"><b>Deep scan</b><span>Disabled on this deployment</span></div>`
     : `<button class="vcov vcov-cta" onclick="runDeepScanFromVerdict()"><b>Run deep scan →</b><span>Semantic review with the Claude API</span></button>`;
   return `<div class="verdict verdict-${v.tone}" id="verdict">
-    <div class="verdict-grade" style="color:${g.color};border-color:${g.color}" title="Security score ${s.overall}/100">${g.grade}</div>
+    <div class="verdict-grade" title="Security score ${s.overall}/100">${g.grade}</div>
     <div class="verdict-main">
       <div class="verdict-title">${escHtml(v.title)}</div>
       <div class="verdict-sub">${escHtml(v.sub)}</div>
@@ -3967,7 +4139,7 @@ function renderPoisoningCardBody(s) {
       </div>
       <div class="poison-detail">${escHtml(f.detail)}</div>
       ${renderFindingSnippet(f)}
-      ${f.category === 'rug-pull' ? `<div class="poison-caveat">ℹ️ ${escHtml(RUG_PULL_CAVEAT)}</div>` : ''}
+      ${f.category === 'rug-pull' ? `<div class="poison-caveat">${icon('info', 12)} ${escHtml(RUG_PULL_CAVEAT)}</div>` : ''}
       ${guide ? `<div class="poison-guide">
         <div><b>Why it matters</b>${escHtml(guide.impact)}</div>
         <div><b>What to do</b>${escHtml(guide.action)}</div>
@@ -4199,11 +4371,11 @@ async function runComparison() {
   ]);
 
   btn.disabled = false;
-  btn.textContent = '⚡ Run Comparison';
+  btn.innerHTML = `${icon('compare', 13)} Run Comparison`;
 
   const rA = results[0].status === 'fulfilled' ? results[0].value : { data: { success: false, error: String(results[0].reason) }, elapsed: 0 };
   const rB = results[1].status === 'fulfilled' ? results[1].value : { data: { success: false, error: String(results[1].reason) }, elapsed: 0 };
-  renderCompareResults(rA, rB, urlA, urlB);
+  renderCompareResults(rA, rB, urlA, urlB, authA, authB);
 }
 
 // ── Quality metric helpers ────────────────────────────────────────
@@ -4243,7 +4415,90 @@ function _requiredRatio(tools) {
   return total > 0 ? Math.round(required / total * 100) : null;
 }
 
-function renderCompareResults(rA, rB, urlA, urlB) {
+// Security side of Compare Mode: each server's grade and counts, which findings are in A only,
+// B only or both, and how the definitions of tools that both servers share differ (the same
+// diff as a rug pull, but between two servers, e.g. staging and production or two versions).
+function renderCompareSecurity(dA, dB, urlA, urlB, authA, authB) {
+  const toolsA = dA.success ? (dA.tools || []) : [], toolsB = dB.success ? (dB.tools || []) : [];
+  const sA = dA.success ? scanWithoutPinning(toolsA, { url: urlA, auth: authA }) : null;
+  const sB = dB.success ? scanWithoutPinning(toolsB, { url: urlB, auth: authB }) : null;
+  if (!sA && !sB) return '';
+
+  const count = (s, sev) => s ? s.findings.filter(f => f.severity === sev).length : null;
+  const gradeCell = s => {
+    if (!s) return '—';
+    const g = poisonGrade(s.overall);
+    return `<span class="score-grade-badge" style="color:${g.color}">${g.grade}</span>${s.overall}<span style="font-size:11px;color:var(--text-dim)">/100</span>`;
+  };
+  const better = (a, b, lowerIsBetter) => a == null || b == null || a === b ? '' : ((lowerIsBetter ? a < b : a > b) ? 'a' : 'b');
+  const row = (label, vA, vB, side) =>
+    `<tr class="${side ? 'cmp-better-' + side : ''}"><td>${escHtml(label)}</td><td class="cmp-val-a">${vA}</td><td class="cmp-val-b">${vB}</td></tr>`;
+  const flagged = s => s ? new Set(s.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool)).size : null;
+
+  const rows = [
+    row('Security score', gradeCell(sA), gradeCell(sB), better(sA?.overall, sB?.overall, false)),
+    row('High', count(sA, 'high') ?? '—', count(sB, 'high') ?? '—', better(count(sA, 'high'), count(sB, 'high'), true)),
+    row('Medium', count(sA, 'medium') ?? '—', count(sB, 'medium') ?? '—', better(count(sA, 'medium'), count(sB, 'medium'), true)),
+    row('Low', count(sA, 'low') ?? '—', count(sB, 'low') ?? '—', better(count(sA, 'low'), count(sB, 'low'), true)),
+    row('Tools with findings', flagged(sA) ?? '—', flagged(sB) ?? '—', better(flagged(sA), flagged(sB), true)),
+    row('Auth & transport', escHtml(connectionSecuritySummary({ url: urlA, auth: authA })), escHtml(connectionSecuritySummary({ url: urlB, auth: authB })), ''),
+  ].join('');
+
+  // Finding diff, keyed by tool + category + detail.
+  const sevRank = { high: 0, medium: 1, low: 2, info: 3 };
+  const key = f => `${f.tool || ''}\u0000${f.category}\u0000${f.detail}`;
+  const map = new Map();
+  for (const [side, sc] of [['a', sA], ['b', sB]]) {
+    (sc ? sc.findings : []).forEach(f => {
+      const e = map.get(key(f)) || { f, a: null, b: null };
+      e[side] = f.severity;
+      map.set(key(f), e);
+    });
+  }
+  const entries = [...map.values()].sort((x, y) =>
+    Math.min(sevRank[x.a] ?? 9, sevRank[x.b] ?? 9) - Math.min(sevRank[y.a] ?? 9, sevRank[y.b] ?? 9));
+  const sevTag = sev => sev ? `<span class="vchip vchip-${sev === 'info' ? 'score' : sev}">${escHtml(sev)}</span>` : '<span class="cmp-none-tag">—</span>';
+  const status = e => e.a && e.b ? '<span class="cmp-sec-status">Both</span>'
+    : e.a ? '<span class="cmp-sec-status cmp-sec-a">A only</span>' : '<span class="cmp-sec-status cmp-sec-b">B only</span>';
+  const findingRows = entries.map(e => `<tr>
+      <td><b>${escHtml(e.f.tool || 'Connection')}</b> · ${escHtml(POISON_CATEGORY_LABELS[e.f.category] || e.f.category)}
+        <div class="cmp-sec-detail">${escHtml(e.f.detail)}</div></td>
+      <td>${sevTag(e.a)}</td><td>${sevTag(e.b)}</td><td>${status(e)}</td></tr>`).join('');
+
+  // Shared tools whose definition differs between A and B.
+  const byNameB = new Map(toolsB.map(t => [t.name, t]));
+  const changed = toolsA.filter(t => byNameB.has(t.name)).map(t => {
+    const u = byNameB.get(t.name);
+    const descChanged = (t.description || '') !== (u.description || '');
+    const schemaChanged = _canonicalJson(t.inputSchema || {}) !== _canonicalJson(u.inputSchema || {});
+    return descChanged || schemaChanged ? { t, u, descChanged, schemaChanged } : null;
+  }).filter(Boolean);
+  const changedHtml = changed.map(c => `<details class="cmp-def-diff">
+      <summary><b>${escHtml(c.t.name)}</b> <span>${[c.descChanged && 'description', c.schemaChanged && 'input schema'].filter(Boolean).join(' and ')} differ</span></summary>
+      ${c.descChanged ? `<div class="rugpull-diff-section"><div class="rugpull-diff-label">Description (A → B)</div>${renderTextDiff(c.t.description || '', c.u.description || '')}</div>` : ''}
+      ${c.schemaChanged ? `<div class="rugpull-diff-section"><div class="rugpull-diff-label">Input Schema (A → B)</div>${renderTextDiff(JSON.stringify(c.t.inputSchema || {}, null, 2), JSON.stringify(c.u.inputSchema || {}, null, 2))}</div>` : ''}
+    </details>`).join('');
+
+  return `<div class="card">
+    <div class="card-title">Security Comparison</div>
+    <div class="cmp-table-wrapper">
+      <table class="cmp-table">
+        <thead><tr><th></th><th class="cmp-th-a">Server A</th><th class="cmp-th-b">Server B</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <div class="cmp-sec-sub">Findings</div>
+    ${entries.length ? `<div class="cmp-table-wrapper"><table class="cmp-table cmp-sec-table">
+      <thead><tr><th>Finding</th><th class="cmp-th-a">A</th><th class="cmp-th-b">B</th><th></th></tr></thead>
+      <tbody>${findingRows}</tbody></table></div>`
+      : '<div class="cmp-sec-empty">No findings on either server from the heuristic and auth checks.</div>'}
+    <div class="cmp-sec-sub">Shared tools with different definitions (${changed.length})</div>
+    ${changed.length ? changedHtml : '<div class="cmp-sec-empty">Every tool both servers expose has the same description and schema.</div>'}
+    <div class="cmp-sec-empty" style="margin-top:10px">Compare Mode does not pin definitions or check for rug pulls; scan each server on its own for that.</div>
+  </div>`;
+}
+
+function renderCompareResults(rA, rB, urlA, urlB, authA = { type: 'none' }, authB = { type: 'none' }) {
   const dA = rA.data, dB = rB.data;
 
   // relative diff of B vs A (positive = B is bigger)
@@ -4412,6 +4667,8 @@ function renderCompareResults(rA, rB, urlA, urlB) {
     `<span style="font-family:monospace;font-size:12px;color:${cls};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px;display:inline-block;vertical-align:middle" title="${escHtml(url)}">${escHtml(url)}</span>`;
 
   document.getElementById('main').innerHTML = `
+    ${renderCompareSecurity(dA, dB, urlA, urlB, authA, authB)}
+
     <div class="card">
       <div class="card-title">Comparison Results</div>
       <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:12px;font-size:12px">
