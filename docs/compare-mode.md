@@ -2,16 +2,25 @@
 
 ← [Back to README](../README.md)
 
-Click **⚡ Compare Two Servers** at the bottom of the sidebar to enter Compare Mode.  
+Click **Compare Two Servers** at the bottom of the sidebar to enter Compare Mode.  
 Both servers are scored independently and the results appear in the Quality Metrics card for easy side-by-side comparison.
 
 1. Enter **Server A** and **Server B** URLs, transports, and auth settings
-2. Click **⚡ Run Comparison** — both servers are contacted simultaneously
+2. Click **Run Comparison** — both servers are contacted simultaneously
 
 > Auth options in Compare Mode: None, Bearer Token, Custom Header.  
 > For OAuth flows, complete authentication in normal mode first and paste the resulting Bearer token here.
 
 ## Reading the results
+
+**Security Comparison card** (shown first) — runs the heuristic and auth & transport checks on both servers:
+
+- **Security score, High / Medium / Low, Tools with findings, Auth & transport** side by side; the better value is highlighted.
+- **Findings**: every finding with its severity on A and on B, marked *A only*, *B only* or *Both*. Use it to check that a new version or a production deployment doesn't add findings.
+- **Shared tools with different definitions**: tools that both servers expose but whose description or input schema differs, each with a line-by-line diff (A → B).
+
+Compare Mode does not pin tool definitions or check for rug pulls, so comparing never changes what a normal scan of either server will flag.
+
 
 **Comparison Results card** — performance and primitive counts side by side:
 

@@ -43,14 +43,14 @@ mcp-tester        # http://localhost:8080 を開く
 | **Rug Pull 検出** | 同じサーバーへの前回接続時からツールの説明/スキーマが密かに変更されていないかを検出。行単位の diff 表示と、ピン留めされた定義を更新する前の明示的なレビュー・確認ステップ付き |
 | **Claude API による Deep scan** | Claude API によるツール定義のより深いスキャン(オプション) |
 | **Auth Inspector** | 接続後、使用された認証方式、送信されたヘッダー、デコードされたアクセストークンのクレーム(exp, iss, sub, scope)、OAuth エンドポイントを表示。SSO のアクセストークンは有効期限までキャッシュ・再利用される |
-| **レポート出力** | サーバー情報・タイミング・スコア・検出結果を含む、自己完結型の Markdown または JSON レポートをダウンロード。機密情報は自動的にマスクされ、免責事項も同梱 — 生成処理はすべてクライアント側で完結 |
+| **レポート出力** | 判定・検査範囲・検出結果(証拠と推奨対応付き)・サーバー情報・タイミング・スコアを含むセキュリティレポートを Markdown / JSON で、検出結果を SARIF 2.1.0 でダウンロード。機密情報は自動的にマスクされ、免責事項も同梱 — 生成処理はすべてクライアント側で完結 |
 | **Tool 検査** | 名前・説明・パラメータ内訳・入力スキーマとともに全ツールを一覧表示 |
 | **Resource 検査** | URI・名前・mimeType とともに全リソースを一覧表示。任意のリソースを読み取って内容を確認可能 |
 | **Prompt 検査** | 引数一覧とともに全プロンプトを表示。引数を入力してプロンプトメッセージをレンダリング可能 |
 | **LLM Readiness Score** | ツール定義を5つの観点から A〜F でグレーディングし、改善が必要なツールをハイライト |
 | **トークンカウント** | 4種類のプロバイダーに対応:Generic 概算(~4文字/トークン)、Claude API(`count_tokens` を使った正確な計測)、OpenAI GPT-4o / o-series(tiktoken o200k_base)、OpenAI GPT-4 / GPT-3.5(tiktoken cl100k_base) |
 | **フェッチタイミング** | MCP サーバーへのフェッチ時間、ラウンドトリップ時間、フェーズ別のタイミング内訳(ウォーターフォール表示)を表示 |
-| **比較モード** | 2つのサーバーに並行して接続し、パフォーマンス・トークン数・品質スコア・ドキュメントの充実度を比較 |
+| **比較モード** | 2つのサーバーに並行して接続し、セキュリティ(グレード、A のみ / B のみ / 両方の検出結果、共通ツールの定義の差分)、パフォーマンス・トークン数・品質スコア・ドキュメントの充実度を比較 |
 | **プロトコルメッセージ** | セッション中に発生した全 MCP JSON-RPC 呼び出し(`initialize`、`tools/list`、`resources/list`、`prompts/list`、`tools/call`、`resources/read`、`prompts/get`)の折りたたみ可能な履歴 |
 | **複数の認証方式** | None・Bearer Token・OAuth2 Client Credentials・SSO(Authorization Code + PKCE)・カスタムヘッダー |
 | **SSO 自動検出** | `/.well-known/oauth-authorization-server` および MCP の `WWW-Authenticate` ヘッダーから OAuth エンドポイントを自動検出 |
@@ -209,7 +209,7 @@ remote-mcp-server-tester
 - **LLM Readiness Score** — ツール定義を5つの観点から A〜F でグレーディング。[docs/readiness-score.md](docs/readiness-score.md) を参照。
 - **2つのサーバーを比較する** — パフォーマンス・トークン数・品質スコア・プリミティブの差分を並べて表示。[docs/compare-mode.md](docs/compare-mode.md) を参照。
 - **プロトコルメッセージ** — セッション中のすべての MCP JSON-RPC 呼び出しの履歴。[docs/protocol-messages.md](docs/protocol-messages.md) を参照。
-- **レポート出力** — 機密情報をマスクし、固定の免責事項を含む Markdown / JSON レポート。[docs/export-report.md](docs/export-report.md) を参照。
+- **レポート出力** — 機密情報をマスクし、固定の免責事項を含む Markdown / JSON / SARIF レポート。[docs/export-report.md](docs/export-report.md) を参照。
 
 ---
 

@@ -42,14 +42,14 @@ No install? Use the [live demo](https://mcp-tester-gsei.onrender.com) (free tier
 | **Rug Pull detection** | Flags a tool whose description/schema silently changed since last connect to the same server, with a line-by-line diff and an explicit review-and-confirm step before the pinned definition is updated |
 | **Deep scan with Claude API** | Optional deeper scan of tool definitions via the Claude API |
 | **Auth Inspector** | After connecting, shows the auth method used, headers sent, decoded access token claims (exp, iss, sub, scope), and OAuth endpoints; SSO access tokens are cached and reused until expiry |
-| **Export report** | Download a self-contained Markdown or JSON report (server info, timing, scores, findings) with automatic secret redaction and a built-in disclaimer — generated entirely client-side |
+| **Export report** | Download a security report as Markdown or JSON (verdict, scan coverage, findings with evidence and what to do, plus server info, timing and scores), or the findings as SARIF 2.1.0 — secrets redacted, built-in disclaimer, generated entirely client-side |
 | **Tool inspection** | Lists all tools with name, description, parameter breakdown, and input schema |
 | **Resource inspection** | Lists all resources with URI, name, mimeType; read any resource to view its contents |
 | **Prompt inspection** | Lists all prompts with arguments; fill in arguments and render the prompt messages |
 | **LLM Readiness Score** | Grades tool definitions A–F across 5 dimensions; highlights which tools need improvement |
 | **Token counting** | Four provider options: Generic estimate (~4 chars/token), Claude API (accurate, uses `count_tokens`), OpenAI GPT-4o / o-series (tiktoken o200k_base), OpenAI GPT-4 / GPT-3.5 (tiktoken cl100k_base) |
 | **Fetch timing** | Shows MCP server fetch time, roundtrip time, and a per-phase timing breakdown waterfall |
-| **Compare Mode** | Connects to two servers in parallel and compares performance, tokens, quality scores, and documentation |
+| **Compare Mode** | Connects to two servers in parallel and compares security (grades, findings in A only / B only / both, shared tools whose definitions differ), performance, tokens, quality scores, and documentation |
 | **Protocol Messages** | Collapsible history of all MCP JSON-RPC calls made during the session — `initialize`, `tools/list`, `resources/list`, `prompts/list`, `tools/call`, `resources/read`, `prompts/get` |
 | **Multiple auth methods** | None · Bearer Token · OAuth2 Client Credentials · SSO (Authorization Code + PKCE) · Custom Header |
 | **SSO auto-discovery** | Discovers OAuth endpoints from `/.well-known/oauth-authorization-server` and MCP `WWW-Authenticate` headers |
@@ -206,7 +206,7 @@ Color coding: green < 500 ms · yellow < 2 s · red ≥ 2 s. Click **▶ Timing 
 - **LLM Readiness Score** — grades tool definitions A–F across 5 dimensions. See [docs/readiness-score.md](docs/readiness-score.md).
 - **Compare two servers** — performance, tokens, quality scores, and primitive diffs side by side. See [docs/compare-mode.md](docs/compare-mode.md).
 - **Protocol Messages** — history of every MCP JSON-RPC call in the session. See [docs/protocol-messages.md](docs/protocol-messages.md).
-- **Export report** — Markdown or JSON report with secrets redacted and a fixed disclaimer. See [docs/export-report.md](docs/export-report.md).
+- **Export report** — Markdown, JSON or SARIF report with secrets redacted and a fixed disclaimer. See [docs/export-report.md](docs/export-report.md).
 
 ---
 

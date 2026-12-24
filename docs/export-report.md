@@ -2,9 +2,14 @@
 
 ← [Back to README](../README.md)
 
-After connecting, the **Server Info** card's top-right corner shows **📄 Markdown** and **🧾 JSON** (next to the Copy buttons from [Copy tool definitions](browsing.md#copy-tool-definitions)). Both generate a self-contained snapshot of everything currently on screen for the connected server — server info, timing, Token Summary, LLM Readiness Score breakdown, and Tool Poisoning Risk findings (heuristic, plus Deep scan findings if you ran one).
+After a scan, the result tab bar (to the right of the Security / Tools / Quality & Cost / Server & Protocol tabs) has three export buttons:
 
-Generation happens entirely in the browser (no server round-trip) and downloads immediately as a file named `mcp-report-<server-name>-<YYYYMMDD>.md` / `.json`.
+- **Report (Markdown)** and **Report (JSON)**: a self-contained snapshot of the scan. They open with the security verdict (grade, verdict, High / Medium / Low counts, tools with findings) and the scan coverage (heuristic checks, rug-pull status, auth & transport, deep scan). Then come the findings grouped by severity, each with its evidence and what to do. Server info, timing, Token Summary and the LLM Readiness breakdown follow.
+- **SARIF**: the findings as [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html), for tools that read static-analysis results. There is one rule per finding category, and each rule carries what the finding means and what to do. Severity maps to `error` (high), `warning` (medium) and `note` (low / info). Findings have logical locations only (`<server URL>#tool/<name>`, or the server itself for auth & transport findings), since there is no source file to point at. Viewers that need a file location, such as GitHub code scanning, may not display them.
+
+Evidence is the matched text from the tool definition. Invisible characters are spelled out (`[U+200B]`, and Unicode Tag runs as `[hidden text: …]`), so the evidence survives copy and paste.
+
+Generation happens entirely in the browser (no server round-trip) and downloads immediately as a file named `mcp-report-<server-name>-<YYYYMMDD>.md` / `.json` / `.sarif`. The JSON report's `report_format_version` is `1.1`, which adds `verdict`, `scan_coverage`, and `evidence` / `recommendation` on each finding.
 
 ## What's redacted
 
@@ -17,4 +22,4 @@ Reports are meant to be shared, so secrets are stripped before anything is writt
 
 Every report ends with a fixed disclaimer (Markdown: a `## Disclaimer` section; JSON: a top-level `disclaimer` field) noting that the report is a single point-in-time snapshot, that the security checks are heuristic (not a professional audit), and that the LLM Readiness Score is this tool's own heuristic, not an absolute judgment. It cannot be removed from the UI.
 
-> **Note:** Compare Mode reports (two servers side by side) aren't supported yet — export works from a single connected server.
+> **Note:** Compare Mode results can't be exported yet. Export works from a single scanned server.
