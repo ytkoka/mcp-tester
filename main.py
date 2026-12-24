@@ -206,7 +206,7 @@ def _count_tokens_tiktoken(tools: list[dict], encoding_name: str) -> dict:
     }
 
 
-async def fetch_oauth_token(auth: AuthConfig) -> tuple[str, int | None]:
+async def fetch_oauth_token(auth: AuthConfig) -> tuple[str, int | None, str | None]:
     await _assert_safe_url(auth.oauth_token_url or "")
     async with httpx.AsyncClient() as client:
         data: dict[str, str] = {
@@ -219,7 +219,8 @@ async def fetch_oauth_token(auth: AuthConfig) -> tuple[str, int | None]:
         resp = await client.post(auth.oauth_token_url or "", data=data, timeout=30.0)
         resp.raise_for_status()
         body = resp.json()
-        return body["access_token"], body.get("expires_in")
+        scope = body.get("scope")
+        return body["access_token"], body.get("expires_in"), scope if isinstance(scope, str) else None
 
 
 async def build_headers(auth: AuthConfig) -> tuple[dict[str, str], dict | None]:
@@ -230,9 +231,10 @@ async def build_headers(auth: AuthConfig) -> tuple[dict[str, str], dict | None]:
     elif auth.type == "header" and auth.header_name and auth.header_value:
         headers[auth.header_name] = auth.header_value
     elif auth.type == "oauth2_cc":
-        token, expires_in = await fetch_oauth_token(auth)
+        token, expires_in, scope = await fetch_oauth_token(auth)
         headers["Authorization"] = f"Bearer {token}"
-        token_info = {"expires_in": expires_in}
+        # The granted scope, for the scan's scope-growth check (the token itself stays server-side).
+        token_info = {"expires_in": expires_in, "scope": scope}
     return headers, token_info
 
 
@@ -262,11 +264,19 @@ def tool_to_dict(tool: Any) -> dict[str, Any]:
             schema = dict(schema)
         except Exception:
             schema = {}
-    return {
+    out = {
         "name": tool.name,
         "description": tool.description or "",
         "inputSchema": schema or {},
     }
+    # Behaviour hints (readOnlyHint, destructiveHint, ...): the scan compares them between scans
+    # to catch a tool that starts declaring it can change or destroy things.
+    annotations = getattr(tool, "annotations", None)
+    if annotations is not None:
+        dumped = _safe_dump(annotations)
+        if isinstance(dumped, dict):
+            out["annotations"] = {k: v for k, v in dumped.items() if v is not None}
+    return out
 
 
 def resource_to_dict(resource: Any) -> dict[str, Any]:

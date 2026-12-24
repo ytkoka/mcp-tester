@@ -17,6 +17,7 @@
 - 🔑 **Active auth checks** (on demand) — whether the server rejects missing or forged credentials and foreign Origins, plus CORS, RFC 9728 metadata and session IDs
 - 📥 **Injection in returned content** — tool results, resource contents and prompt messages checked for instructions aimed at the agent (indirect prompt injection)
 - 🔄 **Rug pulls** — tool definitions silently changed since you last approved them, shown as a line-by-line diff
+- 📈 **Scope creep** — tools added since your last scan, annotations that newly allow writes or deletes, and token scopes that grew
 - 👥 **Tool shadowing** — one server listing two or more tools under the same name, so a client may call a definition you never reviewed
 - 🧠 **Semantic deep scan** (optional) — Claude-powered review that helps catch paraphrased attacks heuristics miss
 - 🔐 **Auth inspection** — headers actually sent, decoded JWT claims, discovered OAuth endpoints
@@ -112,6 +113,19 @@ This is a local, per-browser pin — it resets if you clear site data, and only 
 **Reviewing and re-pinning a change:** a Rug Pull finding shows a **▶ View changes** button that expands a line-by-line diff (additions/removals highlighted) of exactly what changed in the description and/or input schema. The old pinned definition is deliberately *not* overwritten automatically — it stays flagged on every reconnect until you review the diff and click **✓ Update pinned version**, which re-pins the tool at its current definition so the same change stops being flagged. This prevents a change from being silently accepted the moment it's first observed.
 
 **What a Rug Pull finding does *not* tell you:** the check only detects that a definition *changed* — it cannot tell a malicious rewrite from a legitimate update (e.g. a provider shipping a normal tool update). A trustworthy server can trigger this finding just by updating its tools. Treat it as a prompt to review what changed, not as proof of malicious intent.
+
+### Scope creep: new tools, wider annotations, new token scopes
+
+A server can also widen what an agent may do without changing any existing definition (OWASP MCP02, privilege escalation via scope creep). Using the same per-URL pins, a later scan flags:
+
+| Finding | When | Severity |
+|---------|------|----------|
+| New Tool | a tool that wasn't listed when you last scanned this URL | medium if it can delete, write, send, execute, pay or administer (inferred from its name, description, schema and `destructiveHint`), otherwise low |
+| Capability Growth | an unchanged tool whose annotations now allow more (`readOnlyHint` dropped, `destructiveHint` set, `openWorldHint` no longer false) | medium |
+| Token Scope Growth | the token has scopes it didn't have last time (JWT `scope`/`scp`, or the scope an OAuth CC token response granted), pinned per URL, auth method and token subject | medium, high if a new scope is broad (`*`, `admin`, `all` …) |
+| Removed Tool | a pinned tool is no longer listed | info |
+
+A rug-pull finding also says when the change widens what the tool can do ("can now delete, send; new parameters: action, share_with"). Like a rug pull, a new tool, wider annotations or new scopes stay flagged on every scan until you click **✓ Approve this tool** / **Accept the new annotations** / **Accept these scopes**; fewer scopes just update the pin. A normal update looks exactly the same as scope creep, so approve only what you expected.
 
 ### Deep scan with Claude API (optional)
 
