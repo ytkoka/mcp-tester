@@ -3526,12 +3526,26 @@ function _saveToolSnapshots(snap) {
 // already approved it. We pin { sig, description, inputSchema } per tool per server URL and
 // diff on reconnect.
 //
+// Pins are keyed by tool name. A server can list several tools with the same name, so a
+// name maps to a single entry when it is unique and to an array of entries when it is
+// duplicated; _pinsFor reads both, so older single-entry snapshots stay readable. Duplicates are matched by signature, not by position: a reordered
+// tools/list is not a change, and only definitions that match none of the name's pins count
+// as changed.
+//
 // A changed tool's *old* pinned entry is deliberately kept (not overwritten) here — the new
 // value only lives in the finding's `rugPull` payload until the user reviews the diff in the
 // UI and clicks "Update pinned version" (see confirmRugPullUpdate). This means a change keeps
 // getting flagged on every reconnect until it's explicitly acknowledged, instead of being
 // silently accepted the moment it's first observed. New and unchanged tools are pinned/re-pinned
 // immediately since there's nothing to review.
+function _pinsFor(entry) {
+  if (Array.isArray(entry)) return entry.filter(e => e && typeof e.sig === 'string');
+  return entry && typeof entry.sig === 'string' ? [entry] : [];
+}
+function _packPins(pins) {
+  return pins.length === 1 ? pins[0] : pins;
+}
+
 async function checkRugPull(tools, serverUrl) {
   if (!serverUrl || typeof crypto === 'undefined' || !crypto.subtle) return [];
   const all = _loadToolSnapshots();
@@ -3541,27 +3555,47 @@ async function checkRugPull(tools, serverUrl) {
     _sha256Hex(_canonicalJson({ d: t.description || '', s: t.inputSchema || {} }))
   ));
 
+  // Group the current tools by name, keeping their list order.
+  const byName = new Map();
+  tools.forEach((t, i) => {
+    if (!byName.has(t.name)) byName.set(t.name, []);
+    byName.get(t.name).push({ t, sig: sigs[i] });
+  });
+
   const findings = [];
   const next = {};
-  tools.forEach((t, i) => {
-    const sig = sigs[i];
-    const prevEntry = prev[t.name];
-    if (prevEntry && prevEntry.sig !== sig) {
-      next[t.name] = prevEntry; // keep the old pin — see comment above
-      findings.push({
-        severity: 'high', tool: t.name, category: 'rug-pull',
-        detail: 'Tool definition (description or schema) changed since it was last seen on this server — possible "rug pull"',
-        snippet: '',
-        rugPull: {
-          serverUrl, toolName: t.name,
-          oldDescription: prevEntry.description || '', newDescription: t.description || '',
-          oldSchema: prevEntry.inputSchema || {}, newSchema: t.inputSchema || {},
-        },
-      });
-    } else {
-      next[t.name] = { sig, description: t.description || '', inputSchema: t.inputSchema || {} };
+  for (const [name, current] of byName) {
+    const unusedPins = _pinsFor(prev[name]).slice();
+    const pinned = [];
+    const unmatched = [];
+    // First pass: each current definition claims an identical pin (order-independent).
+    for (const c of current) {
+      const k = unusedPins.findIndex(p => p.sig === c.sig);
+      if (k >= 0) { unusedPins.splice(k, 1); pinned.push({ sig: c.sig, description: c.t.description || '', inputSchema: c.t.inputSchema || {} }); }
+      else unmatched.push(c);
     }
-  });
+    // Second pass: a definition matching no pin replaces one of the leftover pins (a change),
+    // or, with none left, is a new tool under this name.
+    for (const c of unmatched) {
+      const prevEntry = unusedPins.shift();
+      if (prevEntry) {
+        pinned.push(prevEntry); // keep the old pin — see comment above
+        findings.push({
+          severity: 'high', tool: name, category: 'rug-pull',
+          detail: 'Tool definition (description or schema) changed since it was last seen on this server — possible "rug pull"',
+          snippet: '',
+          rugPull: {
+            serverUrl, toolName: name, oldSig: prevEntry.sig,
+            oldDescription: prevEntry.description || '', newDescription: c.t.description || '',
+            oldSchema: prevEntry.inputSchema || {}, newSchema: c.t.inputSchema || {},
+          },
+        });
+      } else {
+        pinned.push({ sig: c.sig, description: c.t.description || '', inputSchema: c.t.inputSchema || {} });
+      }
+    }
+    next[name] = _packPins(pinned);
+  }
 
   all[serverUrl] = next;
   _saveToolSnapshots(all);
@@ -4055,7 +4089,14 @@ async function confirmRugPullUpdate(rpId) {
     const sig = await _sha256Hex(_canonicalJson({ d: rp.newDescription || '', s: rp.newSchema || {} }));
     const all = _loadToolSnapshots();
     all[rp.serverUrl] = all[rp.serverUrl] || {};
-    all[rp.serverUrl][rp.toolName] = { sig, description: rp.newDescription || '', inputSchema: rp.newSchema || {} };
+    // Replace only the pin this finding was raised against, so the other definitions of a
+    // duplicated tool name keep their own pins (see checkRugPull).
+    const pins = _pinsFor(all[rp.serverUrl][rp.toolName]);
+    const entry = { sig, description: rp.newDescription || '', inputSchema: rp.newSchema || {} };
+    const k = pins.findIndex(p => p.sig === rp.oldSig);
+    if (k >= 0) pins[k] = entry;
+    else if (!pins.some(p => p.sig === sig)) pins.push(entry);
+    all[rp.serverUrl][rp.toolName] = _packPins(pins);
     _saveToolSnapshots(all);
 
     btn.textContent = '✓ Updated';
