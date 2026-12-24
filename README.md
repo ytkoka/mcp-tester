@@ -14,6 +14,7 @@
 ## What it catches
 
 - 🕵️ **Tool poisoning** — hidden Unicode / ASCII smuggling, prompt-injection phrasing, fake `<system>` tags, credential-exfiltration hints, hidden HTML comments
+- 🔑 **Active auth checks** (on demand) — whether the server rejects missing or forged credentials and foreign Origins, plus CORS, RFC 9728 metadata and session IDs
 - 📥 **Injection in returned content** — tool results, resource contents and prompt messages checked for instructions aimed at the agent (indirect prompt injection)
 - 🔄 **Rug pulls** — tool definitions silently changed since you last approved them, shown as a line-by-line diff
 - 👥 **Tool shadowing** — one server listing two or more tools under the same name, so a client may call a definition you never reviewed
@@ -86,6 +87,21 @@ Each finding shows the matched text highlighted, with invisible characters made 
 What a tool returns, a resource contains, or a prompt expands to goes into the agent's context, so an instruction hidden there steers the model just like a poisoned definition. Whenever you run a tool, read a resource or get a prompt, the response is checked with the same patterns, and a note above the result says what was found. The **Returned Content** card in the Security tab lists every finding, and **Read all resources & prompts** reads every resource and gets every prompt without required arguments in one go (tools are never run automatically, since a call can have side effects).
 
 Ordinary content is noisier than a definition, so HTML comments and base64 blobs are not flagged there, and exfiltration phrasing is medium rather than high. These findings are not counted in the score, because they depend on which calls you made and with which arguments; a high one still sets the verdict.
+
+### Active auth checks (on demand)
+
+The Auth & Transport checks above only look at what you configured. **Active Auth Checks** in the Security tab test what the server actually enforces (OWASP MCP07), by sending a few extra requests when you click **Run auth checks**. The card lists the requests before you run them. Run them only against servers you own or are allowed to test.
+
+| Check | Request | Expected | Finding if not |
+|-------|---------|----------|----------------|
+| No credentials | `initialize` without your token or header | rejected | high: authentication is not enforced. A 401 without `WWW-Authenticate` is low |
+| Forged credential | `initialize` with the JWT signature tampered, with the JWT re-signed as `alg: none`, or with an opaque token / API-key header changed by one character | rejected | high: the server does not validate credentials |
+| Protected Resource Metadata | GET the RFC 9728 metadata (from `WWW-Authenticate`, then the well-known path) | found, `resource` matches the server URL | low |
+| Foreign Origin | `initialize` with `Origin: https://mcp-tester-origin-probe.invalid` | rejected | medium for a local/private server (DNS rebinding), low otherwise |
+| CORS | OPTIONS preflight from that Origin | not allowed | medium if it reflects any Origin with credentials, or allows any site to call a local unauthenticated server |
+| Session ID | the `Mcp-Session-Id` the server issued | long and random | low if short or digits only |
+
+Each check shows the HTTP status and what was expected. Sessions the checks open are closed with a DELETE. They need Streamable HTTP (not legacy SSE). Like returned content, the findings are not counted in the score, but a high one sets the verdict, and the checks and their results go into the exported reports.
 
 ### Rug pull detection
 
