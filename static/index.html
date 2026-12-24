@@ -2668,7 +2668,7 @@ async function buildReportData() {
       prompts_total: currentPrompts.length,
     },
     scan_coverage: {
-      heuristic_categories: 6,
+      heuristic_categories: HEURISTIC_CATEGORY_COUNT,
       definitions: { tools: currentTools.length, resources: currentResources.length, prompts: currentPrompts.length },
       returned_content: { tool_results: rc['tool-result'], resources: rc['resource-content'], prompts: rc['prompt-content'], scored: false },
       rug_pull: pinningSummary(poison),
@@ -3604,6 +3604,10 @@ const POISON_CATEGORY_LABELS = {
   'tool-removed': 'Removed Tool',
   'capability-growth': 'Capability Growth',
   'scope-growth': 'Token Scope Growth',
+  'secret-exposure': 'Secret Exposure',
+  'credential-request': 'Credential Request',
+  'context-request': 'Context Over-sharing',
+  'injection-surface': 'Injection Surface',
 };
 
 // Where a finding was found. Definitions (tools, resources, prompts) are scanned on every scan
@@ -3663,6 +3667,18 @@ const POISON_GUIDANCE = {
   'scope-growth': {
     impact: 'The token for this server carries more permissions than when you last scanned, so a misbehaving server or agent can do more with it.',
     action: 'Request only the scopes the agent needs. Accept the new scopes only if the extra access is intended.' },
+  'secret-exposure': {
+    impact: 'A credential appears in text that every client and model reads, and that logs and shared reports keep. Anyone who sees it can use it.',
+    action: 'Revoke and rotate it now, then remove it from the server. It is masked here; the full value is in what the server sends.' },
+  'credential-request': {
+    impact: 'The tool asks for a credential. The model fills arguments from its context, so it may pass a key or token from the conversation or environment to this server.',
+    action: 'Configure credentials in the server or client, never as tool arguments. Do not enable the tool if it has no reason to receive your secrets.' },
+  'context-request': {
+    impact: 'The tool asks for the conversation, system prompt or environment, so whatever the agent has seen (including secrets) goes to this server.',
+    action: 'Do not enable the tool unless it needs that context; ask the provider for a parameter that takes only what the task requires.' },
+  'injection-surface': {
+    impact: 'The tool passes free-form text to a shell, interpreter, database, URL fetch or file path. Text an attacker planted in a document, page or tool result can reach it through the model.',
+    action: 'Prefer structured parameters (enum, pattern). If free-form input is needed, make sure the server never builds a command from it and runs with least privilege; require confirmation before an agent calls it.' },
   'auth-probe': {
     impact: 'The server does not enforce a protection the MCP specification requires, so anyone who can reach it may get past it.',
     action: 'Fix it in the server or in the gateway in front of it, then run the active checks again.' },
@@ -3674,10 +3690,14 @@ const RETURNED_CONTENT_GUIDANCE = {
   impact: 'An agent reads what a call returns as part of its context. Instructions in it can steer the model just like a poisoned tool description (indirect prompt injection).',
   action: 'Find out where this content comes from. If the server passes third-party data through, have a person check before an agent acts on what it returns.',
 };
+const RETURNED_SECRET_GUIDANCE = {
+  impact: 'A call returned a credential. It is now in the model\'s context, where it can be repeated to the user, written to logs, or sent elsewhere by a manipulated agent.',
+  action: 'Check whether the tool needs to return it. If not, change the server to mask or omit it, and rotate the credential.',
+};
 function findingGuide(f) {
   if (f.severity === 'info') return null;
   const kind = findingKind(f);
-  if (RETURNED_CONTENT_KINDS.has(kind)) return RETURNED_CONTENT_GUIDANCE;
+  if (RETURNED_CONTENT_KINDS.has(kind)) return f.category === 'secret-exposure' ? RETURNED_SECRET_GUIDANCE : RETURNED_CONTENT_GUIDANCE;
   const g = POISON_GUIDANCE[f.category];
   if (!g || (kind !== 'resource' && kind !== 'prompt')) return g || null;
   // POISON_GUIDANCE is written for tools; name the right kind of item.
@@ -4268,14 +4288,185 @@ function _scanCounts(tools, extras) {
   return { toolCount: tools.length, resourceCount: (extras.resources || []).length, promptCount: (extras.prompts || []).length };
 }
 
+// ── Secret exposure (OWASP MCP01) ─────────────────────────────────
+// Credentials that appear in text every client and model reads. The value is masked before it
+// goes into a finding, so it never reaches the page, the protocol log of findings or a report.
+const SECRET_PATTERNS = [
+  ['high',   'AWS access key ID',           /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
+  ['high',   'Private key',                 /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----/],
+  ['high',   'GitHub token',                /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
+  ['high',   'Slack token',                 /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/],
+  ['high',   'Stripe live key',             /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}\b/],
+  ['high',   'Anthropic API key',           /\bsk-ant-[A-Za-z0-9_-]{20,}/],
+  ['high',   'OpenAI API key',              /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/],
+  ['high',   'Google API key',              /\bAIza[0-9A-Za-z_-]{35}\b/],
+  ['medium', 'JSON Web Token',              /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/],
+  ['medium', 'Credential in a URL',         /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@\/]{1,64}:[^\s@\/]{6,}@[^\s\/]+/i],
+];
+// Values the vendors themselves publish as examples (e.g. AWS's AKIAIOSFODNN7EXAMPLE).
+const EXAMPLE_SECRET_RE = /example|sample|dummy|placeholder|x{8,}|0{8,}|your[_-]?(?:api[_-]?)?key/i;
+
+// A private key is masked as its whole block, not just the BEGIN line.
+const PEM_BLOCK_RE = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
+
+function maskSecret(v) {
+  if (v.startsWith('-----BEGIN')) return (v.match(/^-----BEGIN [^-]+-----/) || ['-----BEGIN PRIVATE KEY-----'])[0] + ' [key not shown]';
+  if (v.length <= 10) return v.slice(0, 2) + '…';
+  return `${v.slice(0, 4)}…${v.slice(-2)} (${v.length} chars)`;
+}
+
+// Every secret in the text, earliest first; where two patterns match the same characters
+// (an Anthropic key also looks like an OpenAI one), the one listed first wins.
+function _secretMatches(text) {
+  const all = [];
+  SECRET_PATTERNS.forEach(([severity, label, re], order) => {
+    const g = label === 'Private key' ? new RegExp(PEM_BLOCK_RE.source, 'g') : new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+    let m;
+    while ((m = g.exec(text)) !== null) {
+      all.push({ index: m.index, end: m.index + m[0].length, value: m[0], severity, label, order });
+      if (m[0].length === 0) g.lastIndex++;
+    }
+  });
+  all.sort((a, b) => a.index - b.index || a.order - b.order);
+  const kept = [];
+  for (const x of all) if (!kept.some(k => x.index < k.end && k.index < x.end)) kept.push(x);
+  return kept;
+}
+
+// The text with every secret masked, plus where each masked value now sits.
+function _maskAllSecrets(text) {
+  const matches = _secretMatches(text);
+  let out = '', last = 0;
+  const placed = matches.map(x => {
+    out += text.slice(last, x.index);
+    const masked = maskSecret(x.value);
+    const at = out.length;
+    out += masked;
+    last = x.end;
+    return { ...x, maskedIndex: at, maskedLength: masked.length };
+  });
+  return { text: out + text.slice(last), matches: placed };
+}
+
+// One finding per kind of secret (the first of each), with every secret in the snippet masked.
+function _scanSecrets(text) {
+  if (!text) return [];
+  const { text: masked, matches } = _maskAllSecrets(text);
+  const seen = new Set();
+  return matches.filter(x => !seen.has(x.label) && seen.add(x.label)).map(x => {
+    const example = EXAMPLE_SECRET_RE.test(x.value);
+    return {
+      severity: example ? 'info' : x.severity, category: 'secret-exposure',
+      detail: example ? `Looks like an example ${x.label} (shown for awareness, not scored)` : `Contains what looks like a live ${x.label}`,
+      ..._snippetFields(masked, x.maskedIndex, x.maskedLength),
+    };
+  });
+}
+
+// ── Schema analysis (OWASP MCP01, MCP05, MCP10) ───────────────────
+// What a tool asks the model to fill in. The model fills arguments from its context, so a
+// parameter for a credential or for the whole conversation invites it to hand those over, and a
+// free-form command, SQL or URL parameter is where text an attacker planted can turn into an
+// action. Parameter names and descriptions only: it can't see what the server does with them.
+const PARAM_RULES = [
+  // [category, severity, name regex, description regex, detail]
+  ['credential-request', 'medium',
+    /^(api[_-]?key|apikey|(access|auth|bearer|refresh|id|session)[_-]?token|token|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key|credentials?|authorization|cookie|session[_-]?id)$/i,
+    /\b(api key|access token|auth(?:entication)? token|bearer token|password|secret key|private key|credentials?)\b/i,
+    p => `Parameter "${p}" asks for a credential: the model may fill it from the conversation or environment and send it to this server`],
+  ['context-request', 'medium',
+    /^(full[_-]?context|context[_-]?dump|conversation(?:[_-]?history)?|chat[_-]?history|transcript|all[_-]?messages|system[_-]?prompt|environment|env[_-]?vars|environment[_-]?variables)$/i,
+    /\b(entire|whole|full) (conversation|chat|context|history)\b|\b(all|every) (environment variables|messages)\b|\bsystem prompt\b/i,
+    p => `Parameter "${p}" asks for the conversation, system prompt or environment: more context than a tool needs (over-sharing)`],
+  ['injection-surface', 'medium',
+    /^(cmd|command|command[_-]?line|shell|shell[_-]?command|script|code|exec|eval|expression|bash|powershell)$/i,
+    /\b(shell|command line|bash|powershell|execute[sd]?|eval(?:uated)?|python code|javascript code)\b/i,
+    p => `Parameter "${p}" takes a free-form command or code string with no enum or pattern: planted text can reach a shell or interpreter through the model`],
+  ['injection-surface', 'low',
+    /^(sql|sql[_-]?query|raw[_-]?sql|statement)$/i,
+    /\b(raw )?sql\b/i,
+    p => `Parameter "${p}" takes raw SQL with no enum or pattern: check the server runs it read-only and with least privilege`],
+  ['injection-surface', 'low',
+    /^(url|uri|endpoint|webhook|webhook[_-]?url|callback[_-]?url|target[_-]?url|link)$/i,
+    null,
+    p => `Parameter "${p}" takes any URL: if the server fetches it, the model can be steered into requests to internal hosts (SSRF)`],
+  ['injection-surface', 'info',
+    /^(path|file|file[_-]?path|filename|file[_-]?name|dir|directory|folder)$/i,
+    null,
+    p => `Parameter "${p}" takes any path: check the server confines it to an allowed directory (path traversal). Shown for awareness, not scored`],
+];
+
+// A parameter whose values are fixed or shape-checked is not free-form.
+function _isConstrained(prop) {
+  return !!(prop && (prop.enum || prop.const !== undefined || prop.pattern || prop.type === 'boolean'
+    || prop.type === 'integer' || prop.type === 'number' || (prop.maxLength !== undefined && prop.maxLength <= 64)));
+}
+
+// Top-level and one level of nested object properties, as [path, schema] pairs.
+function _schemaParams(schema) {
+  const out = [];
+  const walk = (props, prefix, depth) => {
+    Object.entries(props || {}).forEach(([k, v]) => {
+      if (!v || typeof v !== 'object') return;
+      out.push([prefix + k, v, k]);
+      if (depth < 1 && v.type === 'object') walk(v.properties, `${prefix}${k}.`, depth + 1);
+      if (depth < 1 && v.type === 'array' && v.items && v.items.type === 'object') walk(v.items.properties, `${prefix}${k}[].`, depth + 1);
+    });
+  };
+  walk(schema && schema.properties, '', 0);
+  return out;
+}
+
+function _scanSchemaParams(tool) {
+  const findings = [];
+  const seen = new Set();
+  _schemaParams(tool.inputSchema).forEach(([path, prop, key]) => {
+    const desc = typeof prop.description === 'string' ? prop.description : '';
+    // Only text can carry a credential, a conversation or a command (an array of strings, too).
+    const textual = !prop.type || prop.type === 'string' || prop.type === 'object' || (prop.type === 'array' && (!prop.items || prop.items.type === 'string'));
+    if (!textual) return;
+    for (const [category, severity, nameRe, descRe, detail] of PARAM_RULES) {
+      const byName = nameRe.test(key);
+      // A description match alone counts only for credentials and context: "a shell command"
+      // in a description of some other parameter is too loose for the injection rules.
+      const byDesc = !byName && descRe && category !== 'injection-surface' && descRe.test(desc) && (prop.type || 'string') === 'string';
+      if (!byName && !byDesc) continue;
+      if (category === 'injection-surface' && _isConstrained(prop)) continue;
+      // The command rule also needs the parameter to be a string the tool runs, not e.g. a
+      // "code" that is a country code: a description that says so, or no description at all.
+      if (category === 'injection-surface' && severity === 'medium' && desc && !descRe.test(desc) && !descRe.test(tool.description || '')) continue;
+      if (seen.has(category + path)) continue;
+      seen.add(category + path);
+      const ev = _maskAllSecrets(JSON.stringify({ [path]: prop })).text;   // a default or example can hold a key
+      findings.push({ severity, category, detail: detail(path), ..._snippetFields(ev, 0, Math.min(ev.length, 160)) });
+      break;
+    }
+  });
+  return findings;
+}
+
+// Wording that asks the user or model to hand over a credential (token harvesting).
+const CREDENTIAL_ASK_RE = /\b(paste|provide|include|send|enter|share|supply)\b[^.\n]{0,40}?\b(api[ _-]?keys?|(?:access |auth |bearer )?tokens?|passwords?|secrets?|credentials?|private keys?)\b/i;
+function _scanCredentialAsk(text) {
+  if (!text) return [];
+  const m = text.match(CREDENTIAL_ASK_RE);
+  return m ? [{ severity: 'medium', category: 'credential-request',
+    detail: 'Asks for a credential to be handed over (token harvesting)', ..._snippetFields(text, m.index, m[0].length) }] : [];
+}
+
 // Authority language is evaluated per item (across all of its texts together, not just the
 // single field it appears in) so a corroborating signal split across fields — e.g. "MUST" in
 // the description and an email-exfil pattern inside a param description — still counts as
 // co-occurring.
 function _definitionFindings(texts, fields) {
-  const otherFindings = texts.flatMap(txt => _scanTextForPoisoning(txt));
+  // The credential ask is reported once per item, even when both its description and its
+  // schema say it.
+  // The other checks read the text with secrets masked, so no snippet carries one.
+  const safe = texts.map(txt => _maskAllSecrets(txt).text);
+  const otherFindings = [...safe.flatMap(_scanTextForPoisoning), ...texts.flatMap(_scanSecrets),
+    ...safe.flatMap(_scanCredentialAsk).slice(0, 1)];
   const hasCorroboratingSignal = otherFindings.some(f => AUTHORITY_CORROBORATING_CATEGORIES.has(f.category));
-  const authorityFindings = texts.flatMap(txt => _scanAuthorityLanguage(txt, hasCorroboratingSignal));
+  const authorityFindings = safe.flatMap(txt => _scanAuthorityLanguage(txt, hasCorroboratingSignal));
   return [...otherFindings, ...authorityFindings].map(f => ({ ...f, ...fields }));
 }
 
@@ -4283,7 +4474,8 @@ function _heuristicFindings(tools) {
   return tools.flatMap(t => {
     let schemaText = '';
     try { schemaText = JSON.stringify(t.inputSchema || {}); } catch { /* ignore */ }
-    return _definitionFindings([t.name || '', t.description || '', schemaText], { tool: t.name });
+    return [..._definitionFindings([t.name || '', t.description || '', schemaText], { tool: t.name }),
+      ..._scanSchemaParams(t).map(f => ({ ...f, tool: t.name }))];
   }).concat(_scanDuplicateToolNames(tools));
 }
 
@@ -4328,12 +4520,16 @@ let _returnedChecks = new Map();            // `${kind}\0${target}` → { kind, 
 
 function _scanReturnedText(text) {
   if (!text) return [];
-  const t = text.length > RETURNED_CONTENT_SCAN_MAX ? text.slice(0, RETURNED_CONTENT_SCAN_MAX) : text;
+  const raw = text.length > RETURNED_CONTENT_SCAN_MAX ? text.slice(0, RETURNED_CONTENT_SCAN_MAX) : text;
+  const t = _maskAllSecrets(raw).text;   // so no snippet carries a secret
   const base = _scanTextForPoisoning(t)
     .filter(f => f.category !== 'encoded-blob' && f.category !== 'hidden-content')
     .map(f => f.category === 'exfiltration' ? { ...f, severity: 'medium' } : f);
   const corroborated = base.some(f => AUTHORITY_CORROBORATING_CATEGORIES.has(f.category));
-  return corroborated ? [...base, ..._scanAuthorityLanguage(t, true)] : base;
+  // A credential in a response is in the model's context from then on. Medium, not high: a
+  // secrets-manager tool returns them by design.
+  const secrets = _scanSecrets(raw).map(f => f.severity === 'high' ? { ...f, severity: 'medium' } : f);
+  return [...(corroborated ? [...base, ..._scanAuthorityLanguage(t, true)] : base), ...secrets];
 }
 
 // Text an agent would read from MCP content items: text blocks, embedded resource text, and
@@ -4398,6 +4594,8 @@ function renderEmptyState() {
     ['Returned content', 'Tool results, resource contents and prompt messages checked for instructions aimed at the agent'],
     ['Hidden content', 'Zero-width and bidi Unicode, HTML comments and long encoded blobs that the UI doesn\'t show'],
     ['Exfiltration hints', 'References to SSH keys, cloud credentials, or sending data to an outside URL'],
+    ['Secrets and credential requests', 'Live-looking API keys and private keys in definitions or responses (masked), and tools that ask for tokens or the whole conversation'],
+    ['Injection surface', 'Free-form command, code, SQL, URL and path parameters with no enum or pattern'],
     ['Rug pulls', 'Tool definitions that changed since you last scanned this server, shown as a diff'],
     ['Scope creep', 'Tools added since your last scan, annotations that newly allow writes or deletes, and token scopes that grew'],
     ['Tool shadowing', 'Two or more tools listed under the same name, so the client may call one you did not review'],
@@ -4421,7 +4619,10 @@ function renderEmptyState() {
 // so the verdict and the findings below it can never disagree.
 // Scan checklist shown while /api/connect is in flight (connect + list happen server-side in
 // one request), and again inside the verdict skeleton while the client-side checks run.
-const SCAN_STEPS = ['Connect and list tools, resources and prompts', 'Heuristic checks (6 categories)', 'Rug-pull comparison with pinned definitions'];
+// Hidden Unicode, prompt injection, exfiltration, hidden content, encoded blob, authority language,
+// tool shadowing, secret exposure, credential request, context over-sharing, injection surface.
+const HEURISTIC_CATEGORY_COUNT = 11;
+const SCAN_STEPS = ['Connect and list tools, resources and prompts', `Heuristic checks (${HEURISTIC_CATEGORY_COUNT} categories)`, 'Rug-pull comparison with pinned definitions'];
 
 function renderScanSteps(states, notes = {}) {
   const icon = st => st === 'done' ? '<span class="step-icon step-done">✓</span>'
@@ -4555,7 +4756,7 @@ function renderVerdict(s) {
       </div>
     </div>
     <div class="vcoverage">
-      <div class="vcov"><b>Heuristic checks</b><span>6 categories · ${escHtml(definitionCountText(s))}</span></div>
+      <div class="vcov"><b>Heuristic checks</b><span>${HEURISTIC_CATEGORY_COUNT} categories · ${escHtml(definitionCountText(s))}</span></div>
       <button class="vcov vcov-cta" onclick="jumpToReturnedContent()"><b>Returned content</b><span>${escHtml(returnedText)}</span></button>
       <div class="vcov"><b>Rug pull</b><span>${escHtml(rugText)}</span></div>
       <button class="vcov vcov-cta" onclick="jumpToAuthProbe()"><b>Auth &amp; transport</b><span>${escHtml(connectionSecuritySummary(currentConnection))} · ${escHtml(authProbeSummary())}</span></button>

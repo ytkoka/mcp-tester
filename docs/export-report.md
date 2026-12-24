@@ -17,6 +17,7 @@ Reports are meant to be shared, so secrets are stripped before anything is writt
 
 - Query-string parameters in the server URL whose name looks secret-shaped (`key`, `token`, `secret`, `apiKey`, `password`, `auth`, `credential`, …) have their value replaced with `***`.
 - Authentication is shown only as a method name (e.g. "Bearer Token", "SSO (PKCE)") — the actual token, API key, or header value is never included.
+- A credential the scan found in a definition or in returned content (category `secret-exposure`) is masked in every finding's evidence (`sk-a…A0 (48 chars)`, a private key as its BEGIN line only), and so is any other secret in the text around another finding. The full value is never written out.
 
 ## Disclaimer
 
