@@ -14,6 +14,7 @@
 ## What it catches
 
 - 🕵️ **Tool poisoning** — hidden Unicode / ASCII smuggling, prompt-injection phrasing, fake `<system>` tags, credential-exfiltration hints, hidden HTML comments
+- 🔑 **Secrets & risky parameters** — live-looking API keys and private keys in definitions or responses (masked in every finding and report), tools that ask for a token or the whole conversation, and free-form command / SQL / URL / path parameters
 - 🔑 **Active auth checks** (on demand) — whether the server rejects missing or forged credentials and foreign Origins, plus CORS, RFC 9728 metadata and session IDs
 - 📥 **Injection in returned content** — tool results, resource contents and prompt messages checked for instructions aimed at the agent (indirect prompt injection)
 - 🔄 **Rug pulls** — tool definitions silently changed since you last approved them, shown as a line-by-line diff
@@ -77,6 +78,10 @@ After connecting, a **Tool Poisoning Risk** card appears below the LLM Readiness
 | Hidden content | HTML/Markdown comments (`<!-- -->`) embedded in a description, which can render invisibly in some UIs |
 | Authority language | Excessive ALL-CAPS imperatives (`IMPORTANT`, `MUST`, `ALWAYS`, ...) used as a social-engineering pressure tactic |
 | Encoded blobs | Long base64-like strings that may carry a smuggled payload |
+| Secret exposure | What looks like a live credential: AWS / GitHub / Slack / Stripe / Anthropic / OpenAI / Google keys, private keys (high), JWTs and passwords in URLs (medium). Vendor example values (`AKIAIOSFODNN7EXAMPLE`) are info. The value is masked everywhere it is shown |
+| Credential request | Wording or a parameter that asks for an API key, token, password or other credential (token harvesting): the model may fill it from its context |
+| Context over-sharing | A parameter for the whole conversation, the system prompt or environment variables |
+| Injection surface | A free-form string parameter with no `enum`, `pattern` or short `maxLength` for a shell command or code (medium), raw SQL or a URL the server may fetch (low), or a file path (info). Names and descriptions only: it can't see what the server does with the value |
 | Auth & transport | Credentials or tool definitions sent over plain HTTP to a non-local host; for a JWT bearer token: unsigned (`alg: none`), no expiry, an expired token the server still accepted, a lifetime over 24 h, or broad scopes (`*`, `admin`, `all` …) |
 
 Each finding is high/medium/low severity; the **Overall Score** starts at 100 and is docked per finding (high −30, medium −12, low −5), graded A–F the same way as the [Readiness Score](docs/readiness-score.md).
@@ -87,7 +92,7 @@ Each finding shows the matched text highlighted, with invisible characters made 
 
 What a tool returns, a resource contains, or a prompt expands to goes into the agent's context, so an instruction hidden there steers the model just like a poisoned definition. Whenever you run a tool, read a resource or get a prompt, the response is checked with the same patterns, and a note above the result says what was found. The **Returned Content** card in the Security tab lists every finding, and **Read all resources & prompts** reads every resource and gets every prompt without required arguments in one go (tools are never run automatically, since a call can have side effects).
 
-Ordinary content is noisier than a definition, so HTML comments and base64 blobs are not flagged there, and exfiltration phrasing is medium rather than high. These findings are not counted in the score, because they depend on which calls you made and with which arguments; a high one still sets the verdict.
+Ordinary content is noisier than a definition, so HTML comments and base64 blobs are not flagged there, and exfiltration phrasing is medium rather than high. A credential in a response is flagged as medium (a secrets-manager tool returns them by design) and masked. These findings are not counted in the score, because they depend on which calls you made and with which arguments; a high one still sets the verdict.
 
 ### Active auth checks (on demand)
 
