@@ -3343,6 +3343,7 @@ const POISON_CATEGORY_LABELS = {
   'encoded-blob': 'Encoded Blob',
   'authority-language': 'Authority Language',
   'rug-pull': 'Rug Pull',
+  'tool-shadowing': 'Tool Shadowing',
   'auth': 'Auth & Transport',
 };
 
@@ -3370,6 +3371,9 @@ const POISON_GUIDANCE = {
   'rug-pull': {
     impact: 'The tool now tells the model something different from what you approved. A normal update looks the same.',
     action: 'Open the diff. Update the pin only if you would approve the new definition from scratch.' },
+  'tool-shadowing': {
+    impact: 'The server lists more than one tool under this name, so a client may call a definition other than the one you reviewed.',
+    action: 'Review every definition with this name. Do not enable the tool until the server lists it only once.' },
   'auth': {
     impact: 'Weak connection security can expose credentials, or let someone on the network change what the server returns.',
     action: 'Use HTTPS and short-lived, narrowly scoped tokens.' },
@@ -3711,6 +3715,34 @@ function connectionSecuritySummary(conn) {
   return `${transport} · ${auth}`;
 }
 
+// Tool shadowing: one server listing two or more tools under the same name. Clients resolve
+// a call by name, so which definition runs is up to the client (often the last one listed),
+// and it need not be the one the user reviewed. One finding per duplicated name.
+function _scanDuplicateToolNames(tools) {
+  const byName = new Map();
+  tools.forEach(t => {
+    const name = t.name || '';
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(t);
+  });
+  const findings = [];
+  byName.forEach((defs, name) => {
+    if (defs.length < 2) return;
+    const distinct = new Set(defs.map(t => _canonicalJson({ d: t.description || '', s: t.inputSchema || {} }))).size;
+    const differ = distinct === 1
+      ? 'all identical'
+      : distinct === defs.length ? 'all different' : `${distinct} different versions`;
+    findings.push({
+      severity: distinct > 1 ? 'medium' : 'low', tool: name, category: 'tool-shadowing',
+      detail: `The server lists ${defs.length} tools named "${name}" (${differ}). ` + (distinct > 1
+        ? 'A client may call a definition other than the one you reviewed.'
+        : 'They match today, but the server can change one copy without the others.'),
+      snippet: '',
+    });
+  });
+  return findings;
+}
+
 async function scanToolPoisoning(tools, serverUrl, conn) {
   const findings = [];
   tools.forEach(t => {
@@ -3728,6 +3760,7 @@ async function scanToolPoisoning(tools, serverUrl, conn) {
 
     [...otherFindings, ...authorityFindings].forEach(f => findings.push({ ...f, tool: t.name }));
   });
+  findings.push(..._scanDuplicateToolNames(tools));
 
   const pinnedBefore = !!(serverUrl && _loadToolSnapshots()[serverUrl]);
   findings.push(...await checkRugPull(tools, serverUrl));
@@ -3763,6 +3796,7 @@ function renderEmptyState() {
     ['Hidden content', 'Zero-width and bidi Unicode, HTML comments and long encoded blobs that the UI doesn\'t show'],
     ['Exfiltration hints', 'References to SSH keys, cloud credentials, or sending data to an outside URL'],
     ['Rug pulls', 'Tool definitions that changed since you last scanned this server, shown as a diff'],
+    ['Tool shadowing', 'Two or more tools listed under the same name, so the client may call one you did not review'],
     ['Deep scan (optional)', 'A semantic review with the Claude API for attacks that no fixed pattern matches'],
   ];
   return `<div class="empty-state scan-empty">
