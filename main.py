@@ -1808,6 +1808,287 @@ async def get_prompt_api(request: Request, req: GetPromptRequest):
         )
 
 
+# ── Active auth checks (OWASP MCP07) ─────────────────────────────
+#
+# Run only when the user asks: each check sends one raw `initialize` request (or an OPTIONS
+# preflight / a metadata GET) to the server under test, varying one thing at a time — no
+# credentials, a forged credential, a foreign Origin — and records whether the server accepted
+# it. Raw httpx rather than the MCP SDK, because the SDK can't send a request without the
+# headers it was given or with a chosen Origin. Streamable HTTP only: legacy SSE servers take
+# requests on a per-session endpoint, which these single requests can't reach.
+
+_PROBE_ORIGIN = "https://mcp-tester-origin-probe.invalid"
+_PROBE_BODY_MAX = 64 * 1024
+_PROBE_TIMEOUT = 8.0
+
+
+class AuthProbeRequest(BaseModel):
+    url: str
+    auth: AuthConfig = AuthConfig()
+    transport: str = "auto"
+
+
+def _probe_initialize_body() -> dict:
+    return {
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": LATEST_PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "mcp-tester-auth-probe", "version": "1"},
+        },
+    }
+
+
+async def _probe_initialize(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> dict:
+    """POST initialize and report whether the server answered it with a JSON-RPC result.
+
+    A 2xx carrying a JSON-RPC error counts as rejected (some servers answer an auth failure that
+    way). Reads at most _PROBE_BODY_MAX bytes, and stops at the first result/error in an SSE
+    stream, since a server may keep that stream open."""
+    req_headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        **headers,
+    }
+    out: dict[str, Any] = {"status": None, "outcome": "error", "note": ""}
+    try:
+        async with client.stream("POST", url, json=_probe_initialize_body(), headers=req_headers) as resp:
+            out["status"] = resp.status_code
+            out["www_authenticate"] = resp.headers.get("WWW-Authenticate")
+            out["session_id"] = resp.headers.get("Mcp-Session-Id")
+            body = b""
+            if 200 <= resp.status_code < 300:
+                async for chunk in resp.aiter_bytes():
+                    body += chunk
+                    if len(body) >= _PROBE_BODY_MAX or b'"result"' in body or b'"error"' in body:
+                        break
+            if 200 <= resp.status_code < 300 and b'"result"' in body:
+                out["outcome"] = "accepted"
+            elif 200 <= resp.status_code < 300 and b'"error"' in body:
+                out["outcome"] = "rejected"
+                out["note"] = "JSON-RPC error"
+            elif 200 <= resp.status_code < 300:
+                out["outcome"] = "error"
+                out["note"] = "no JSON-RPC response in the body"
+            elif resp.status_code >= 500:
+                out["outcome"] = "error"
+            else:
+                out["outcome"] = "rejected"
+    except (httpx.HTTPError, asyncio.TimeoutError) as e:
+        out["note"] = type(e).__name__
+    # Don't leave the sessions these probes opened behind on the server.
+    if out.get("session_id"):
+        try:
+            await client.delete(url, headers={**headers, "Mcp-Session-Id": out["session_id"]})
+        except httpx.HTTPError:
+            pass
+    return out
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _forged_credentials(auth: AuthConfig, headers: dict[str, str]) -> list[tuple[str, str, dict[str, str]]]:
+    """(check id, label, headers) for each forged version of the configured credential."""
+    forged: list[tuple[str, str, dict[str, str]]] = []
+    authz = headers.get("Authorization", "")
+    if authz.startswith("Bearer "):
+        token = authz[len("Bearer "):]
+        parts = token.split(".")
+        if len(parts) == 3 and parts[2]:
+            # Change the first signature character: the last one can sit in padding bits and
+            # decode to the same bytes.
+            sig = parts[2]
+            bad_sig = ("A" if sig[0] != "A" else "B") + sig[1:]
+            forged.append(("forged_signature", "Token with a tampered signature",
+                           {**headers, "Authorization": f"Bearer {parts[0]}.{parts[1]}.{bad_sig}"}))
+            none_header = _b64url(json.dumps({"alg": "none", "typ": "JWT"}, separators=(",", ":")).encode())
+            forged.append(("alg_none", 'Token re-signed with alg "none"',
+                           {**headers, "Authorization": f"Bearer {none_header}.{parts[1]}."}))
+        elif token:
+            mid = len(token) // 2
+            bad = token[:mid] + ("x" if token[mid] != "x" else "y") + token[mid + 1:]
+            forged.append(("modified_token", "Token with one character changed", {**headers, "Authorization": f"Bearer {bad}"}))
+    elif auth.type == "header" and auth.header_name and auth.header_value:
+        v = auth.header_value
+        mid = len(v) // 2
+        bad = v[:mid] + ("x" if v[mid] != "x" else "y") + v[mid + 1:]
+        forged.append(("modified_header", f"{auth.header_name} with one character changed", {**headers, auth.header_name: bad}))
+    return forged
+
+
+async def _probe_protected_resource_metadata(client: httpx.AsyncClient, url: str, www_auth: str | None) -> dict:
+    """Find the RFC 9728 metadata the way an MCP client would: the resource_metadata URL in
+    WWW-Authenticate first, then the well-known locations."""
+    m = re.search(r'resource_metadata="([^"]+)"', www_auth or "")
+    p = urlparse(url)
+    base = f"{p.scheme}://{p.netloc}"
+    path = p.path.rstrip("/")
+    candidates = ([m.group(1)] if m else []) + [
+        f"{base}/.well-known/oauth-protected-resource{path}",
+        f"{base}/.well-known/oauth-protected-resource",
+    ]
+    for c in dict.fromkeys(candidates):
+        try:
+            await _assert_safe_url(c)
+            r = await client.get(c)
+            if r.status_code == 200:
+                doc = r.json()
+                if isinstance(doc, dict):
+                    return {"found": True, "url": c, "from_header": bool(m) and c == m.group(1),
+                            "resource": doc.get("resource") if isinstance(doc.get("resource"), str) else None,
+                            "authorization_servers": doc.get("authorization_servers") or []}
+        except (httpx.HTTPError, ValueError):
+            continue
+    return {"found": False, "from_header": False}
+
+
+def _is_private_host(host: str) -> bool:
+    """A literal private / link-local IP. Names aren't resolved: this only decides how severe a
+    finding is, and a wrong guess for a name merely reports it as a remote server."""
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return host.lower().endswith((".local", ".internal", ".lan"))
+    return ip.is_private or ip.is_link_local
+
+
+def _looks_guessable(session_id: str) -> bool:
+    # The spec asks for a globally unique, cryptographically secure ID (e.g. a UUID or a
+    # random token). Short or digits-only IDs are the ones an attacker could enumerate.
+    return len(session_id) < 16 or session_id.isdigit()
+
+
+@app.post("/api/auth-probe")
+@limiter.limit("5/minute")
+async def auth_probe_api(request: Request, req: AuthProbeRequest):
+    checks: list[dict] = []
+    findings: list[dict] = []
+
+    def check(cid: str, label: str, sent: str, res: dict, expect: str, verdict: str) -> None:
+        checks.append({"id": cid, "label": label, "sent": sent, "status": res.get("status"),
+                       "outcome": res.get("outcome"), "expected": expect, "verdict": verdict,
+                       "note": res.get("note", "")})
+
+    def find(severity: str, detail: str, evidence: str = "") -> None:
+        findings.append({"severity": severity, "detail": detail, "snippet": evidence})
+
+    try:
+        if req.transport == "sse":
+            return {"success": True, "supported": False,
+                    "reason": "Active auth checks need Streamable HTTP. Legacy SSE servers take requests on a per-session endpoint."}
+        await _assert_safe_url(req.url)
+        headers, _ = await build_headers(req.auth)
+        has_creds = bool(headers)
+        host = urlparse(req.url).hostname or ""
+        local = _is_loopback_host(host) or _is_private_host(host)
+
+        async with httpx.AsyncClient(follow_redirects=False, timeout=_PROBE_TIMEOUT) as client:
+            base = await _probe_initialize(client, req.url, headers)
+            check("baseline", "Request as configured", "initialize with your settings", base, "accepted",
+                  "ok" if base["outcome"] == "accepted" else "inconclusive")
+            if base["outcome"] != "accepted":
+                return {"success": True, "supported": False, "checks": checks,
+                        "reason": f"The server did not answer a plain initialize request (HTTP {base.get('status') or '—'}"
+                                  f"{', ' + base['note'] if base.get('note') else ''}), so the other checks can't be read."}
+
+            # 1. No credentials
+            www_auth = None
+            if has_creds:
+                noauth = await _probe_initialize(client, req.url, {})
+                ok = noauth["outcome"] == "rejected"
+                check("no_credentials", "No credentials", "initialize without your credentials", noauth, "rejected",
+                      "ok" if ok else "fail" if noauth["outcome"] == "accepted" else "inconclusive")
+                if noauth["outcome"] == "accepted":
+                    find("high", "The server answered without the credentials you configured: it does not enforce authentication")
+                elif noauth.get("status") == 401:
+                    www_auth = noauth.get("www_authenticate")
+                    if not www_auth:
+                        find("low", "A 401 without a WWW-Authenticate header: the MCP authorization spec requires it, "
+                                    "and clients use it to find how to authenticate")
+
+            # 2. Forged credentials
+            for cid, label, forged_headers in _forged_credentials(req.auth, headers):
+                res = await _probe_initialize(client, req.url, forged_headers)
+                check(cid, label, "initialize with a forged credential", res, "rejected",
+                      "ok" if res["outcome"] == "rejected" else "fail" if res["outcome"] == "accepted" else "inconclusive")
+                if res["outcome"] == "accepted":
+                    find("high", {
+                        "forged_signature": "The server accepted a token with a tampered signature: it does not verify token signatures",
+                        "alg_none": 'The server accepted an unsigned token (alg "none"): anyone can forge a token with any claims',
+                        "modified_token": "The server accepted a modified token: it does not validate tokens",
+                        "modified_header": f"The server accepted a modified {req.auth.header_name}: it does not validate the credential",
+                    }[cid])
+
+            # 3. Protected Resource Metadata (bearer tokens only: an API key header has none)
+            if has_creds and headers.get("Authorization", "").startswith("Bearer "):
+                prm = await _probe_protected_resource_metadata(client, req.url, www_auth)
+                checks.append({"id": "prm", "label": "Protected Resource Metadata (RFC 9728)",
+                               "sent": "GET the metadata the 401 or the well-known path points to",
+                               "status": 200 if prm["found"] else None, "outcome": "found" if prm["found"] else "not found",
+                               "expected": "found", "verdict": "ok" if prm["found"] else "fail", "note": prm.get("url", "")})
+                if not prm["found"]:
+                    find("low", "No Protected Resource Metadata (RFC 9728): MCP clients can't discover which authorization server issues tokens for this server")
+                elif prm.get("resource") and _resource_indicator(req.url, prm["resource"]) != prm["resource"]:
+                    find("low", "The Protected Resource Metadata names a different resource than this server's URL: strict clients refuse it",
+                         f"resource: {prm['resource']}")
+
+            # 4. Foreign Origin (DNS rebinding)
+            origin = await _probe_initialize(client, req.url, {**headers, "Origin": _PROBE_ORIGIN})
+            check("foreign_origin", "Request from a foreign Origin", f"initialize with Origin: {_PROBE_ORIGIN}", origin, "rejected",
+                  "ok" if origin["outcome"] == "rejected" else "fail" if origin["outcome"] == "accepted" else "inconclusive")
+            if origin["outcome"] == "accepted":
+                if local:
+                    find("medium", "The server accepts requests from any web Origin. For a local server this allows DNS rebinding: "
+                                   "a web page the user opens can call it. The MCP spec requires validating Origin")
+                else:
+                    find("low", "The server accepts requests from any web Origin; the MCP spec requires validating Origin")
+
+            # 5. CORS preflight
+            cors_status = None
+            try:
+                pre = await client.options(req.url, headers={
+                    "Origin": _PROBE_ORIGIN,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "authorization, content-type, mcp-session-id",
+                })
+                cors_status = pre.status_code
+                acao = pre.headers.get("Access-Control-Allow-Origin", "")
+                acac = pre.headers.get("Access-Control-Allow-Credentials", "").lower() == "true"
+                allows = acao == "*" or acao == _PROBE_ORIGIN
+                evidence = f"Access-Control-Allow-Origin: {acao}" + ("; Access-Control-Allow-Credentials: true" if acac else "")
+                if acao == _PROBE_ORIGIN and acac:
+                    find("medium", "CORS reflects any Origin and allows credentials: any website can make credentialed calls from a visitor's browser", evidence)
+                elif allows and local and not has_creds:
+                    find("medium", "CORS allows any website to call this local, unauthenticated server from a visitor's browser", evidence)
+                flagged = (acao == _PROBE_ORIGIN and acac) or (allows and local and not has_creds)
+                # Allowing other origins is fine for a server that needs a token a web page doesn't have.
+                cors_verdict = "fail" if flagged else "note" if allows else "ok"
+                cors_outcome = f"allows {acao}" if allows else "not allowed"
+            except httpx.HTTPError as e:
+                cors_verdict, cors_outcome = "inconclusive", type(e).__name__
+            checks.append({"id": "cors", "label": "CORS preflight from a foreign Origin",
+                           "sent": f"OPTIONS with Origin: {_PROBE_ORIGIN}", "status": cors_status,
+                           "outcome": cors_outcome, "expected": "not allowed", "verdict": cors_verdict, "note": ""})
+
+            # 6. Session ID
+            sid = base.get("session_id")
+            if sid:
+                guessable = _looks_guessable(sid)
+                checks.append({"id": "session_id", "label": "Session ID", "sent": "Mcp-Session-Id from the first response",
+                               "status": None, "outcome": f"{len(sid)} character{'s' if len(sid) != 1 else ''}", "expected": "long and random",
+                               "verdict": "fail" if guessable else "ok", "note": ""})
+                if guessable:
+                    find("low", "The session ID looks guessable (short or digits only): the spec asks for a cryptographically secure ID",
+                         f"Mcp-Session-Id: {sid[:4]}… ({len(sid)} characters)")
+
+        return {"success": True, "supported": True, "checks": checks, "findings": findings}
+    except Exception as e:
+        logger.exception("Auth probe failed")
+        return JSONResponse(status_code=400, content={"success": False, "error": str(e), "error_type": type(e).__name__})
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index():
     return (STATIC_DIR / "index.html").read_text(encoding="utf-8")

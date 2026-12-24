@@ -680,6 +680,12 @@ button.risk-badge:hover { border-color: currentColor; }
 .returned-intro { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 .returned-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 11.5px; color: var(--text-dim); }
 .returned-empty { margin-top: 10px; font-size: 12px; color: var(--text-dim); }
+.probe-plan { margin: 8px 0 0 18px; padding: 0; font-size: 11.5px; color: var(--text-muted); line-height: 1.6; }
+.probe-table { margin-top: 10px; }
+.probe-table td { vertical-align: top; }
+.probe-ok { color: var(--success); font-weight: 700; }
+.probe-fail { color: var(--sev-high-text); font-weight: 700; }
+.probe-note { color: var(--text-dim); font-weight: 700; }
 .content-check { margin-bottom: 8px; padding: 6px 9px; border-radius: var(--radius-sm); font-size: 11.5px;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border: 1px solid var(--border); color: var(--text-dim); }
 .content-check.sev-high   { border-color: color-mix(in srgb, var(--sev-high) 40%, transparent); background: color-mix(in srgb, var(--sev-high) 7%, transparent); color: var(--sev-high-text); }
@@ -1804,6 +1810,7 @@ function renderResults(data, roundtripMs) {
   _lastScanFindings = [];
   _lastScan = null;
   _returnedChecks = new Map();
+  _authProbe = null;
   _execConfirmed = new Set();
   currentInputTokens   = (data.token_summary || {}).per_request_estimate || 0;
   currentToolTokens    = (data.token_summary || {}).tools_total          || 0;
@@ -1839,6 +1846,7 @@ function renderResults(data, roundtripMs) {
     <div class="rpanel active" id="rpanel-security">
     ${hasDefs ? renderPoisoningCardSkeleton(defCounts)
       : '<div class="card"><div class="card-title">Tool Poisoning Risk</div><div style="font-size:12px;color:var(--text-dim)">No tools, resources or prompts to scan.</div></div>'}
+    ${renderAuthProbeCard()}
     ${renderReturnedContentCard()}
     </div>
 
@@ -2507,7 +2515,7 @@ function showToast(msg) {
 
 const MCP_TESTER_VERSION = '0.1.5';
 // 1.1 adds verdict, scan_coverage, and evidence / recommendation on each finding.
-const REPORT_FORMAT_VERSION = '1.2';
+const REPORT_FORMAT_VERSION = '1.3';
 
 const REPORT_DISCLAIMER = `This report was generated automatically by mcp-tester
 (https://github.com/ytkoka/mcp-tester, v${MCP_TESTER_VERSION}) and reflects a single snapshot
@@ -2574,6 +2582,7 @@ async function buildReportData() {
   const poison = await scanToolPoisoning(currentTools, currentConnection.url, currentConnection,
     { resources: currentResources, prompts: currentPrompts });
   const returned = returnedFindings();
+  const probed = probeFindings();
   const rc = returnedCheckCounts();
   const poisonG = poisonGrade(poison.overall);
 
@@ -2584,14 +2593,14 @@ async function buildReportData() {
     token_cost: (tokenDisplayMode === 'api' && t.accurate_tokens != null) ? t.accurate_tokens : t.estimated_tokens,
   }));
 
-  const heuristicFindings = [...poison.findings, ...returned].map(f => ({
+  const heuristicFindings = [...poison.findings, ...probed, ...returned].map(f => ({
     severity: (f.severity || '').toUpperCase(),
     tool: f.tool || null,
     // What the finding is about: tool / resource / prompt definitions, the connection, or
     // content a call returned (tool-result / resource-content / prompt-content).
     target_type: findingKind(f),
     target: findingTarget(f),
-    scored: !RETURNED_CONTENT_KINDS.has(findingKind(f)),
+    scored: !RETURNED_CONTENT_KINDS.has(findingKind(f)) && !f.probe,
     category: POISON_CATEGORY_LABELS[f.category] || f.category,
     category_id: f.category,
     // Rug-pull findings get the same on-screen caveat appended, so a report shared outside
@@ -2602,7 +2611,7 @@ async function buildReportData() {
     evidence: f.snippet ? visibleTextPlain(f.snippet) : null,
     recommendation: findingGuide(f) ? findingGuide(f).action : null,
   }));
-  const v = verdictFor(poison, returned);
+  const v = verdictFor(poison, [...returned, ...probed]);
   const flaggedTools = new Set(poison.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool));
   const rugPulls = poison.findings.filter(f => f.category === 'rug-pull').length;
   const deepFindings = lastDeepScanResult
@@ -2662,6 +2671,10 @@ async function buildReportData() {
       rug_pull: !currentTools.length ? 'no tools to pin' : !poison.pinnedBefore ? 'first scan of this URL: definitions pinned'
         : rugPulls ? `${rugPulls} definition(s) changed since last scan` : 'matches the pinned definitions',
       auth_transport: connectionSecuritySummary(currentConnection),
+      // Active checks the user ran (not scored): each request sent and how the server answered.
+      auth_checks: _authProbe && _authProbe.state === 'done'
+        ? { scored: false, checks: _authProbe.checks.map(c => ({ id: c.id, label: c.label, sent: c.sent, status: c.status, outcome: c.outcome, expected: c.expected, verdict: c.verdict })) }
+        : _authProbe && _authProbe.state === 'unsupported' ? { scored: false, not_run: _authProbe.reason } : null,
       deep_scan: lastDeepScanResult ? `run (model: ${lastDeepScanResult.model})` : 'not run',
     },
     poisoning: {
@@ -2712,6 +2725,18 @@ function renderReportMarkdown(report) {
   lines.push(`- Returned content (not scored): ${plural(cov.returned_content.tool_results, 'tool result')} · ${plural(cov.returned_content.resources, 'resource')} · ${plural(cov.returned_content.prompts, 'prompt')} checked`);
   lines.push(`- Rug pull: ${report.scan_coverage.rug_pull}`);
   lines.push(`- Auth & transport: ${report.scan_coverage.auth_transport}`);
+  const ac = report.scan_coverage.auth_checks;
+  lines.push(`- Active auth checks (not scored): ${!ac ? 'not run' : ac.not_run ? `not run (${mdCell(ac.not_run)})`
+    : `${ac.checks.length} run, ${ac.checks.filter(c => c.verdict === 'fail').length} failed`}`);
+  if (ac && ac.checks) {
+    lines.push('');
+    lines.push('| Active check | Request | Response | Result | Expected |');
+    lines.push('|---|---|---|---|---|');
+    for (const c of ac.checks) {
+      const mark = { ok: '✓', fail: '✗', note: '!', inconclusive: '–' }[c.verdict] || '';
+      lines.push(`| ${mark} ${mdCell(c.label)} | ${mdCell(c.sent)} | ${c.status != null ? `HTTP ${c.status}` : '—'} | ${mdCell(c.outcome)} | ${mdCell(c.expected)} |`);
+    }
+  }
   lines.push(`- Deep scan: ${report.scan_coverage.deep_scan}`);
   lines.push('');
 
@@ -3572,6 +3597,7 @@ const POISON_CATEGORY_LABELS = {
   'rug-pull': 'Rug Pull',
   'tool-shadowing': 'Tool Shadowing',
   'auth': 'Auth & Transport',
+  'auth-probe': 'Auth (active check)',
 };
 
 // Where a finding was found. Definitions (tools, resources, prompts) are scanned on every scan
@@ -3622,6 +3648,9 @@ const POISON_GUIDANCE = {
   'auth': {
     impact: 'Weak connection security can expose credentials, or let someone on the network change what the server returns.',
     action: 'Use HTTPS and short-lived, narrowly scoped tokens.' },
+  'auth-probe': {
+    impact: 'The server does not enforce a protection the MCP specification requires, so anyone who can reach it may get past it.',
+    action: 'Fix it in the server or in the gateway in front of it, then run the active checks again.' },
 };
 
 // One explanation for every category found in returned content: what matters there is that
@@ -4201,6 +4230,7 @@ function renderEmptyState() {
     ['Exfiltration hints', 'References to SSH keys, cloud credentials, or sending data to an outside URL'],
     ['Rug pulls', 'Tool definitions that changed since you last scanned this server, shown as a diff'],
     ['Tool shadowing', 'Two or more tools listed under the same name, so the client may call one you did not review'],
+    ['Active auth checks (optional)', 'Whether the server rejects missing or forged credentials and requests from a foreign web Origin'],
     ['Deep scan (optional)', 'A semantic review with the Claude API for attacks that no fixed pattern matches'],
   ];
   return `<div class="empty-state scan-empty">
@@ -4277,17 +4307,17 @@ function renderVerdictSkeleton(c) {
   </div>`;
 }
 
-// `returned` holds the findings in returned content. They are not scored, but a high one still
-// sets the verdict: the server is feeding the model instructions either way.
-function verdictFor(s, returned = []) {
+// `unscored` holds the findings from checks the user runs on demand: returned content and the
+// active auth checks. They are not scored, but a high one still sets the verdict.
+function verdictFor(s, unscored = []) {
   const n = { high: 0, medium: 0, low: 0 };
-  [...s.findings, ...returned].forEach(f => { if (f.severity in n) n[f.severity]++; });
+  [...s.findings, ...unscored].forEach(f => { if (f.severity in n) n[f.severity]++; });
   const toolHigh = s.findings.some(f => f.severity === 'high' && f.category !== 'rug-pull' && f.category !== 'auth');
-  const authHigh = s.findings.some(f => f.severity === 'high' && f.category === 'auth');
-  const returnedHigh = returned.some(f => f.severity === 'high');
+  const authHigh = [...s.findings, ...unscored].some(f => f.severity === 'high' && (f.category === 'auth' || f.category === 'auth-probe'));
+  const returnedHigh = unscored.some(f => f.severity === 'high' && RETURNED_CONTENT_KINDS.has(findingKind(f)));
   if (authHigh && !toolHigh && !returnedHigh) return { n, tone: 'high',
     title: 'Fix the connection security before using this server',
-    sub: 'Credentials are exposed or tokens are not validated. See the Auth & Transport findings below.' };
+    sub: 'Credentials are exposed, or the server does not enforce authentication. See the Auth & Transport findings and Active Auth Checks below.' };
   if (toolHigh) return { n, tone: 'high',
     title: 'Do not connect this server to an agent until reviewed',
     sub: 'High-severity findings: definitions contain patterns used to steer the calling model or exfiltrate data through it.' };
@@ -4311,7 +4341,7 @@ function verdictFor(s, returned = []) {
 
 function renderVerdict(s) {
   const g = poisonGrade(s.overall);
-  const v = verdictFor(s, returnedFindings());
+  const v = verdictFor(s, unscoredFindings());
   const flagged = new Set(s.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool));
   const clean = Math.max(0, s.toolCount - flagged.size);
   const changed = s.findings.filter(f => f.category === 'rug-pull').length;
@@ -4340,7 +4370,7 @@ function renderVerdict(s) {
       <div class="vcov"><b>Heuristic checks</b><span>6 categories · ${escHtml(definitionCountText(s))}</span></div>
       <button class="vcov vcov-cta" onclick="jumpToReturnedContent()"><b>Returned content</b><span>${escHtml(returnedText)}</span></button>
       <div class="vcov"><b>Rug pull</b><span>${escHtml(rugText)}</span></div>
-      <div class="vcov"><b>Auth &amp; transport</b><span>${escHtml(connectionSecuritySummary(currentConnection))}</span></div>
+      <button class="vcov vcov-cta" onclick="jumpToAuthProbe()"><b>Auth &amp; transport</b><span>${escHtml(connectionSecuritySummary(currentConnection))} · ${escHtml(authProbeSummary())}</span></button>
       ${deep}
     </div>
     <div class="verdict-scope">Heuristic checks plus an optional LLM review, not a professional security audit.</div>
@@ -4387,13 +4417,143 @@ function refreshVerdictAndBadge() {
   if (!_lastScan) return;
   const verdictEl = document.getElementById('verdict');
   if (verdictEl) verdictEl.outerHTML = renderVerdict(_lastScan);
-  const all = [..._lastScan.findings, ...returnedFindings()];
+  const all = [..._lastScan.findings, ...unscoredFindings()];
   const badge = document.getElementById('rtab-security-count');
   if (badge) {
     badge.textContent = all.length;
     badge.className = 'rtab-badge ' + (all.some(f => f.severity === 'high') ? 'rtab-badge-high'
       : all.length ? 'rtab-badge-warn' : 'rtab-badge-ok');
   }
+}
+
+// ── Active Auth Checks card (OWASP MCP07) ─────────────────────────
+// Sends a handful of extra requests through /api/auth-probe, only when the user asks:
+// without credentials, with forged ones, from a foreign Origin, a CORS preflight. Like returned
+// content, the findings are not scored (they exist only once the user runs the checks), but a
+// high one sets the verdict.
+let _authProbe = null;   // null (not run) | { state: 'running'|'done'|'unsupported'|'error', ... }
+
+function probeFindings() {
+  return (_authProbe && _authProbe.findings || []).map(f => ({
+    severity: f.severity, category: 'auth-probe', tool: null, kind: 'connection',
+    detail: f.detail, snippet: f.snippet || '', probe: true,
+  }));
+}
+
+function unscoredFindings() { return [...returnedFindings(), ...probeFindings()]; }
+
+function authProbeSummary() {
+  if (!_authProbe) return 'active checks not run';
+  if (_authProbe.state === 'running') return 'active checks running…';
+  if (_authProbe.state !== 'done') return 'active checks unavailable';
+  const failed = _authProbe.checks.filter(c => c.verdict === 'fail').length;
+  return failed ? `${plural(failed, 'active check')} failed` : `${plural(_authProbe.checks.length, 'active check')} passed`;
+}
+
+// What will be sent, worked out from the connection, so the user sees it before running.
+function authProbePlan(conn) {
+  const auth = (conn && conn.auth) || {};
+  const bearer = ['bearer', 'oauth2_cc'].includes(auth.type);
+  const header = auth.type === 'header';
+  const token = bearer ? (auth.token || '') : '';
+  const plan = ['initialize with your settings (the baseline the other checks are compared to)'];
+  if (bearer || header) plan.push('initialize without your credentials');
+  if (header) plan.push(`initialize with your ${auth.header_name || 'header'} value changed by one character`);
+  if (bearer) {
+    plan.push(token.split('.').length === 3 || auth.type === 'oauth2_cc'
+      ? 'initialize with the token\'s signature tampered, and with the token re-signed as alg "none" (for a JWT)'
+      : 'initialize with the token changed by one character');
+    plan.push('GET the Protected Resource Metadata (RFC 9728)');
+  }
+  plan.push('initialize with a foreign Origin header');
+  plan.push('an OPTIONS CORS preflight from a foreign Origin');
+  return plan;
+}
+
+function renderAuthProbeCard() {
+  return `<div class="card" id="auth-probe-card">
+    <div class="card-title">Active Auth Checks</div>
+    <div id="auth-probe-body">${renderAuthProbeBody()}</div>
+  </div>`;
+}
+
+const PROBE_VERDICT_ICON = { ok: '<span class="probe-ok">✓</span>', fail: '<span class="probe-fail">✗</span>', note: '<span class="probe-note">!</span>', inconclusive: '<span class="probe-note">–</span>' };
+
+function renderAuthProbeBody() {
+  const conn = currentConnection;
+  const sse = conn && conn.transport === 'sse';
+  const running = _authProbe && _authProbe.state === 'running';
+  const intro = `<div class="returned-intro">Checks that the server enforces what the passive checks can only assume: that it rejects
+      requests without credentials or with forged ones, and requests from a foreign web Origin (OWASP MCP07). This sends a few
+      extra requests to the server, so run it only against servers you own or are allowed to test. Results are not counted in the score.</div>`;
+  const btn = sse ? '' : `<button class="btn-sm" id="auth-probe-btn" onclick="runAuthProbe()"${running ? ' disabled' : ''}>
+      ${running ? '<span class="spinner"></span> Running…' : _authProbe ? 'Run again' : 'Run auth checks'}</button>`;
+
+  if (!_authProbe) {
+    return `${intro}
+      ${sse ? '<div class="returned-empty">Not available for SSE servers: these checks need Streamable HTTP.</div>'
+        : `<ul class="probe-plan">${authProbePlan(conn).map(p => `<li>${escHtml(p)}</li>`).join('')}</ul>
+           <div class="returned-stats">${btn}</div>`}`;
+  }
+  if (_authProbe.state === 'running') return `${intro}<div class="returned-stats">${btn}</div>`;
+  if (_authProbe.state === 'error') {
+    return `${intro}<div class="returned-stats">${btn}<span style="color:var(--error)">${escHtml(_authProbe.error)}</span></div>`;
+  }
+
+  const rows = (_authProbe.checks || []).map(c => `<tr>
+      <td>${PROBE_VERDICT_ICON[c.verdict] || ''}</td>
+      <td><b>${escHtml(c.label)}</b><div class="cmp-sec-detail">${escHtml(c.sent)}</div></td>
+      <td>${c.status != null ? `HTTP ${escHtml(String(c.status))}` : '—'}</td>
+      <td>${escHtml(c.outcome || '')}${c.note ? `<div class="cmp-sec-detail">${escHtml(c.note)}</div>` : ''}</td>
+      <td class="cmp-sec-detail">${escHtml(c.expected || '')}</td></tr>`).join('');
+  const findings = probeFindings();
+  const order = { high: 0, medium: 1, low: 2, info: 3 };
+  return `${intro}
+    <div class="returned-stats">${btn}<span>Ran ${escHtml(_authProbe.ranAt.toLocaleTimeString())}</span></div>
+    ${_authProbe.state === 'unsupported' ? `<div class="returned-empty">${escHtml(_authProbe.reason)}</div>` : ''}
+    ${rows ? `<div class="cmp-table-wrapper"><table class="cmp-table probe-table">
+      <thead><tr><th></th><th>Check</th><th>Response</th><th>Result</th><th>Expected</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>` : ''}
+    ${_authProbe.state === 'done' ? (findings.length
+      ? `<div class="poison-findings">${[...findings].sort((a, b) => order[a.severity] - order[b.severity]).map((f, i) => renderFindingItem(f, `ap-${i}`)).join('')}</div>`
+      : '<div class="returned-empty">Every check got the expected answer. This covers only these requests, not the server\'s whole authorization logic.</div>') : ''}`;
+}
+
+function refreshAuthProbeUi() {
+  const body = document.getElementById('auth-probe-body');
+  if (body) body.innerHTML = renderAuthProbeBody();
+  refreshVerdictAndBadge();
+}
+
+async function runAuthProbe() {
+  const conn = currentConnection;
+  if (!conn) return;
+  _authProbe = { state: 'running' };
+  refreshAuthProbeUi();
+  let next;
+  try {
+    const resp = await fetch('/api/auth-probe', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: conn.url, auth: conn.auth, transport: conn.transport }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.success) throw new Error(data.error || `Request failed (HTTP ${resp.status})`);
+    next = { state: data.supported ? 'done' : 'unsupported', reason: data.reason || '',
+      checks: data.checks || [], findings: data.findings || [], ranAt: new Date() };
+  } catch (e) {
+    next = { state: 'error', error: e.message || String(e) };
+  }
+  if (conn !== currentConnection) return; // reconnected meanwhile
+  _authProbe = next;
+  refreshAuthProbeUi();
+}
+
+function jumpToAuthProbe() {
+  switchResultTab('security');
+  const card = document.getElementById('auth-probe-card');
+  if (!card) return;
+  card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  _flash(card);
 }
 
 // ── Returned Content card ────────────────────────────────────────
