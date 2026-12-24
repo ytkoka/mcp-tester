@@ -15,6 +15,7 @@
 
 - 🕵️ **Tool poisoning** — hidden Unicode / ASCII smuggling, prompt-injection phrasing, fake `<system>` tags, credential-exfiltration hints, hidden HTML comments
 - 🔄 **Rug pulls** — tool definitions silently changed since you last approved them, shown as a line-by-line diff
+- 👥 **Tool shadowing** — one server listing two or more tools under the same name, so a client may call a definition you never reviewed
 - 🧠 **Semantic deep scan** (optional) — Claude-powered review that helps catch paraphrased attacks heuristics miss
 - 🔐 **Auth inspection** — headers actually sent, decoded JWT claims, discovered OAuth endpoints
 
