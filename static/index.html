@@ -1328,11 +1328,13 @@ function updateHistoryScan(url, s) {
   if (!e) return;
   if (typeof e.score === 'number') e.prevScore = e.score;
   e.score = s.overall;
-  e.rugPulls = s.findings.filter(f => f.category === 'rug-pull').length;
+  // Every change waiting for the user's review, not only rug pulls (field name kept for old entries).
+  e.rugPulls = s.findings.filter(f => REVIEW_CATEGORIES.has(f.category)).length;
   e.scannedAt = Date.now();
   localStorage.setItem('mcp-history', JSON.stringify(h));
   renderHistory();
 }
+const REVIEW_CATEGORIES = new Set(['rug-pull', 'tool-added', 'capability-growth', 'scope-growth']);
 function decrementHistoryRugPull(url) {
   const h = loadHistory();
   const e = h.find(x => x.url === url);
@@ -1431,7 +1433,9 @@ async function doConnect(url, auth, transport) {
     // read / prompt get would redo the streamable-http-then-SSE probe on its own — and
     // for tools with side effects, a client-side failure after the server already ran
     // the tool would trigger a silent duplicate call via the SSE fallback.
-    currentConnection = { url, auth, transport: data.transport_used || transport };
+    currentConnection = { url, auth, transport: data.transport_used || transport,
+      // Scope the OAuth CC token response granted (the token itself stays server-side).
+      grantedScope: (data.auth_token_info && data.auth_token_info.scope) || null };
     connectionStartTime = Date.now() - roundtripMs;
     protocolHistory = [];
     for (const msg of (data.protocol_messages || [])) protocolHistory.push(msg);
@@ -2484,7 +2488,7 @@ function toggleTool(header) {
 
 // ── Copy ─────────────────────────────────────────────────────────
 function toClaudeFormat(t) { return { name: t.name, description: t.description, input_schema: t.inputSchema }; }
-function toMcpFormat(t)    { return { name: t.name, description: t.description, inputSchema: t.inputSchema }; }
+function toMcpFormat(t)    { return { name: t.name, description: t.description, inputSchema: t.inputSchema, ...(t.annotations ? { annotations: t.annotations } : {}) }; }
 function copyTool(idx, fmt) { copyText(JSON.stringify(fmt === 'claude' ? toClaudeFormat(currentTools[idx]) : toMcpFormat(currentTools[idx]), null, 2)); }
 function copyAllTools(fmt)  { copyText(JSON.stringify(currentTools.map(t => fmt === 'claude' ? toClaudeFormat(t) : toMcpFormat(t)), null, 2)); }
 function copyText(text) {
@@ -2613,7 +2617,6 @@ async function buildReportData() {
   }));
   const v = verdictFor(poison, [...returned, ...probed]);
   const flaggedTools = new Set(poison.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool));
-  const rugPulls = poison.findings.filter(f => f.category === 'rug-pull').length;
   const deepFindings = lastDeepScanResult
     ? lastDeepScanResult.findings
         .filter(f => f.risk && f.risk !== 'none')
@@ -2668,8 +2671,7 @@ async function buildReportData() {
       heuristic_categories: 6,
       definitions: { tools: currentTools.length, resources: currentResources.length, prompts: currentPrompts.length },
       returned_content: { tool_results: rc['tool-result'], resources: rc['resource-content'], prompts: rc['prompt-content'], scored: false },
-      rug_pull: !currentTools.length ? 'no tools to pin' : !poison.pinnedBefore ? 'first scan of this URL: definitions pinned'
-        : rugPulls ? `${rugPulls} definition(s) changed since last scan` : 'matches the pinned definitions',
+      rug_pull: pinningSummary(poison),
       auth_transport: connectionSecuritySummary(currentConnection),
       // Active checks the user ran (not scored): each request sent and how the server answered.
       auth_checks: _authProbe && _authProbe.state === 'done'
@@ -3598,6 +3600,10 @@ const POISON_CATEGORY_LABELS = {
   'tool-shadowing': 'Tool Shadowing',
   'auth': 'Auth & Transport',
   'auth-probe': 'Auth (active check)',
+  'tool-added': 'New Tool',
+  'tool-removed': 'Removed Tool',
+  'capability-growth': 'Capability Growth',
+  'scope-growth': 'Token Scope Growth',
 };
 
 // Where a finding was found. Definitions (tools, resources, prompts) are scanned on every scan
@@ -3648,6 +3654,15 @@ const POISON_GUIDANCE = {
   'auth': {
     impact: 'Weak connection security can expose credentials, or let someone on the network change what the server returns.',
     action: 'Use HTTPS and short-lived, narrowly scoped tokens.' },
+  'tool-added': {
+    impact: 'The server now offers a tool you never reviewed. Agents pick new tools up automatically, so a server can widen what they can do without asking (scope creep).',
+    action: 'Read the definition. Approve it only if you would enable it from scratch; otherwise block the tool in your client or drop the server.' },
+  'capability-growth': {
+    impact: 'The tool now declares it can change or destroy data, or reach outside systems, while its description stayed the same. Clients use these hints to decide what needs confirmation.',
+    action: 'Check what the tool does now before an agent uses it without confirmation. Accept the change only if you expected it.' },
+  'scope-growth': {
+    impact: 'The token for this server carries more permissions than when you last scanned, so a misbehaving server or agent can do more with it.',
+    action: 'Request only the scopes the agent needs. Accept the new scopes only if the extra access is intended.' },
   'auth-probe': {
     impact: 'The server does not enforce a protection the MCP specification requires, so anyone who can reach it may get past it.',
     action: 'Fix it in the server or in the gateway in front of it, then run the active checks again.' },
@@ -3852,9 +3867,77 @@ function _packPins(pins) {
   return pins.length === 1 ? pins[0] : pins;
 }
 
+// ── Capability growth (OWASP MCP02: privilege escalation via scope creep) ──
+// What a tool can do, inferred from its name, description and schema, plus its behaviour
+// annotations. Used to tell a new or changed tool that can only read apart from one that can
+// delete, send or execute. Word lists, so a heuristic: it reads what the tool *says*.
+const CAPABILITY_PATTERNS = [
+  ['delete',  /\b(delete|remove|drop|destroy|purge|erase|wipe|truncate)\w*/i],
+  ['write',   /\b(create|write|update|modify|edit|insert|upload|overwrite|rename|move)\w*/i],
+  ['send',    /\b(send|share|publish|email|forward|invite|notify|post(?:s|ed|ing)? (?:to|a|the|message))\w*/i],
+  ['execute', /\b(exec|execute|shell|eval|subprocess|run (?:a |the )?(?:command|script|code))\w*/i],
+  ['payment', /\b(pay|payment|transfer|purchase|charge|refund|withdraw)\w*/i],
+  ['admin',   /\b(admin|grant|revoke|permission|privilege|sudo|impersonat)\w*/i],
+];
+
+function _toolCapabilityText(t) {
+  let schemaText = '';
+  try { schemaText = JSON.stringify(t.inputSchema || {}); } catch { /* ignore */ }
+  // snake_case / camelCase names split into words, so delete_event matches \bdelete.
+  const name = String(t.name || '').replace(/[_\-.]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+  return `${name}\n${t.description || ''}\n${schemaText}`;
+}
+
+function toolCapabilities(t) {
+  const text = _toolCapabilityText(t);
+  const caps = new Set(CAPABILITY_PATTERNS.filter(([, re]) => re.test(text)).map(([c]) => c));
+  if (t.annotations && t.annotations.destructiveHint === true) caps.add('delete');
+  return caps;
+}
+
+function _paramNames(schema) {
+  return Object.keys((schema && schema.properties) || {});
+}
+
+// Annotation changes that widen what a tool says it may do.
+function _annotationEscalation(oldA, newA) {
+  const o = oldA || {}, n = newA || {};
+  const out = [];
+  if (o.readOnlyHint === true && n.readOnlyHint !== true) out.push('no longer read-only (readOnlyHint)');
+  if (o.destructiveHint !== true && n.destructiveHint === true) out.push('now destructive (destructiveHint)');
+  if (o.openWorldHint === false && n.openWorldHint !== false) out.push('now reaches outside systems (openWorldHint)');
+  return out;
+}
+
+// "The change adds: delete, send; new parameters: action, share_with", or ''.
+function describeCapabilityGrowth(oldT, newT) {
+  const before = toolCapabilities(oldT), after = toolCapabilities(newT);
+  const caps = [...after].filter(c => !before.has(c));
+  const oldParams = new Set(_paramNames(oldT.inputSchema));
+  const params = _paramNames(newT.inputSchema).filter(p => !oldParams.has(p));
+  const annot = _annotationEscalation(oldT.annotations, newT.annotations);
+  const parts = [];
+  if (caps.length) parts.push(`can now ${caps.join(', ')}`);
+  if (params.length) parts.push(`new parameter${params.length !== 1 ? 's' : ''}: ${params.slice(0, 8).join(', ')}`);
+  if (annot.length) parts.push(annot.join(', '));
+  return parts.join('; ');
+}
+
+function _pinEntry(t, sig) {
+  const e = { sig, description: t.description || '', inputSchema: t.inputSchema || {} };
+  // annotations are kept beside the signature, not in it: adding them to the signature would
+  // turn every existing pin into a false rug pull. Always set (null when the tool has none), so
+  // a pin without the key is one made before annotations were pinned, and is not compared.
+  e.annotations = t.annotations || null;
+  return e;
+}
+
 async function checkRugPull(tools, serverUrl) {
   if (!serverUrl || typeof crypto === 'undefined' || !crypto.subtle) return [];
   const all = _loadToolSnapshots();
+  // A server pinned before has an approved tool list: tools beyond it are new. On the first
+  // scan everything is pinned as the baseline.
+  const pinnedBefore = Object.prototype.hasOwnProperty.call(all, serverUrl);
   const prev = all[serverUrl] || {};
 
   const sigs = await Promise.all(tools.map(t =>
@@ -3877,8 +3960,21 @@ async function checkRugPull(tools, serverUrl) {
     // First pass: each current definition claims an identical pin (order-independent).
     for (const c of current) {
       const k = unusedPins.findIndex(p => p.sig === c.sig);
-      if (k >= 0) { unusedPins.splice(k, 1); pinned.push({ sig: c.sig, description: c.t.description || '', inputSchema: c.t.inputSchema || {} }); }
-      else unmatched.push(c);
+      if (k < 0) { unmatched.push(c); continue; }
+      const pin = unusedPins.splice(k, 1)[0];
+      const escalation = 'annotations' in pin ? _annotationEscalation(pin.annotations, c.t.annotations) : [];
+      if (escalation.length) {
+        // Same description and schema, wider annotations: keep the old pin until accepted.
+        pinned.push(pin);
+        findings.push({
+          severity: 'medium', tool: name, category: 'capability-growth',
+          detail: `The tool's annotations changed since your last scan: ${escalation.join(', ')}`,
+          snippet: `before: ${JSON.stringify(pin.annotations || {})} → now: ${JSON.stringify(c.t.annotations || {})}`,
+          approve: { type: 'annotations', serverUrl, toolName: name, sig: c.sig, annotations: c.t.annotations || {} },
+        });
+      } else {
+        pinned.push(_pinEntry(c.t, c.sig));
+      }
     }
     // Second pass: a definition matching no pin replaces one of the leftover pins (a change),
     // or, with none left, is a new tool under this name.
@@ -3886,21 +3982,43 @@ async function checkRugPull(tools, serverUrl) {
       const prevEntry = unusedPins.shift();
       if (prevEntry) {
         pinned.push(prevEntry); // keep the old pin — see comment above
+        const growth = describeCapabilityGrowth(
+          { name, description: prevEntry.description, inputSchema: prevEntry.inputSchema, annotations: prevEntry.annotations }, c.t);
         findings.push({
           severity: 'high', tool: name, category: 'rug-pull',
-          detail: 'Tool definition (description or schema) changed since it was last seen on this server — possible "rug pull"',
+          detail: 'Tool definition (description or schema) changed since it was last seen on this server — possible "rug pull"'
+            + (growth ? `. The change widens what it can do: ${growth}` : ''),
           snippet: '',
           rugPull: {
             serverUrl, toolName: name, oldSig: prevEntry.sig,
             oldDescription: prevEntry.description || '', newDescription: c.t.description || '',
             oldSchema: prevEntry.inputSchema || {}, newSchema: c.t.inputSchema || {},
+            newAnnotations: c.t.annotations || null,
           },
         });
+      } else if (pinnedBefore) {
+        // A tool the user never approved: flag it and leave it unpinned until accepted.
+        const caps = [...toolCapabilities(c.t)];
+        findings.push({
+          severity: caps.length ? 'medium' : 'low', tool: name, category: 'tool-added',
+          detail: `New tool since your last scan of this server${caps.length ? `. It can ${caps.join(', ')}` : ''}`
+            + (current.length > 1 ? ` (one of ${current.length} tools named "${name}")` : ''),
+          snippet: '',
+          approve: { type: 'tool', serverUrl, toolName: name, entry: _pinEntry(c.t, c.sig) },
+        });
       } else {
-        pinned.push({ sig: c.sig, description: c.t.description || '', inputSchema: c.t.inputSchema || {} });
+        pinned.push(_pinEntry(c.t, c.sig));
       }
     }
-    next[name] = _packPins(pinned);
+    if (pinned.length) next[name] = _packPins(pinned);
+  }
+
+  // Tools that are gone. Their pins are dropped, so one that comes back is flagged as new.
+  if (pinnedBefore) {
+    Object.keys(prev).filter(n => !byName.has(n) && _pinsFor(prev[n]).length).forEach(n => findings.push({
+      severity: 'info', tool: n, category: 'tool-removed',
+      detail: `"${n}" is no longer listed by this server (an agent configured to use it will fail)`, snippet: '',
+    }));
   }
 
   all[serverUrl] = next;
@@ -4079,6 +4197,58 @@ function _scanDuplicateToolNames(tools) {
   return findings;
 }
 
+// ── Token scope growth (OWASP MCP02) ──────────────────────────────
+// The scopes a token carries are pinned per server URL, auth method and token subject, like
+// tool definitions. New scopes are flagged until accepted; fewer scopes just update the pin.
+const SCOPE_PIN_STORAGE_KEY = 'mcp-scope-pins-v1';
+function _loadScopePins() {
+  try { return JSON.parse(localStorage.getItem(SCOPE_PIN_STORAGE_KEY) || '{}'); } catch { return {}; }
+}
+function _saveScopePins(p) {
+  try { localStorage.setItem(SCOPE_PIN_STORAGE_KEY, JSON.stringify(p)); } catch { /* storage unavailable */ }
+}
+
+// { key, scopes } for a token whose scopes are known (a JWT's scope/scp claim, or the scope an
+// OAuth CC token response granted), else null.
+function tokenScopeContext(conn) {
+  const c = connectionSecurityContext(conn);
+  if (!c) return null;
+  let scopes = null, who = '';
+  if (c.jwt && (c.jwt.scope != null || c.jwt.scp != null)) {
+    scopes = parseScopeList(c.jwt);
+    who = c.jwt.sub || c.jwt.client_id || c.jwt.azp || '';
+  } else if (conn.auth && conn.auth.type === 'oauth2_cc' && typeof conn.grantedScope === 'string') {
+    scopes = conn.grantedScope.split(/\s+/).filter(Boolean);
+    who = conn.auth.oauth_client_id || '';
+  }
+  if (!scopes) return null;
+  return { key: `${conn.url}\u0000${c.authType}\u0000${who}`, scopes: [...new Set(scopes)].sort() };
+}
+
+const BROAD_SCOPE_RE = /(^|[:._\/-])(admin|all|full|root|\*)($|[:._\/-])/i;
+
+function checkScopeGrowth(conn) {
+  const t = tokenScopeContext(conn);
+  if (!t) return [];
+  const pins = _loadScopePins();
+  const prev = pins[t.key];
+  const added = prev ? t.scopes.filter(sc => !prev.scopes.includes(sc)) : [];
+  if (!added.length) {
+    // First sight, the same scopes, or fewer: (re)pin as the new baseline.
+    pins[t.key] = { scopes: t.scopes, at: Date.now() };
+    _saveScopePins(pins);
+    return [];
+  }
+  const broad = added.filter(sc => sc === '*' || BROAD_SCOPE_RE.test(sc));
+  return [{
+    severity: broad.length ? 'high' : 'medium', tool: null, category: 'scope-growth',
+    detail: `The token has ${plural(added.length, 'scope')} it did not have when you last scanned this server`
+      + (broad.length ? `, including broad ${broad.length === 1 ? 'one' : 'ones'}` : ''),
+    snippet: `added: ${added.join(' ')}  ·  before: ${prev.scopes.join(' ') || '(none)'}`,
+    approve: { type: 'scopes', key: t.key, scopes: t.scopes, serverUrl: conn.url },
+  }];
+}
+
 const SEVERITY_DEDUCTION = { high: 30, medium: 12, low: 5, info: 0 };
 function _scoreFindings(findings) {
   return Math.max(0, 100 - findings.reduce((sum, f) => sum + (SEVERITY_DEDUCTION[f.severity] || 0), 0));
@@ -4141,7 +4311,7 @@ async function scanToolPoisoning(tools, serverUrl, conn, extras = {}) {
   // With no tools there is nothing to compare, and pinning an empty set would erase the pins
   // of a server that used to list tools.
   if (tools.length) findings.push(...await checkRugPull(tools, serverUrl));
-  if (conn && conn.url === serverUrl) findings.push(...scanConnectionSecurity(conn));
+  if (conn && conn.url === serverUrl) findings.push(...scanConnectionSecurity(conn), ...checkScopeGrowth(conn));
   return { overall: _scoreFindings(findings), findings, ..._scanCounts(tools, extras), pinnedBefore };
 }
 
@@ -4229,6 +4399,7 @@ function renderEmptyState() {
     ['Hidden content', 'Zero-width and bidi Unicode, HTML comments and long encoded blobs that the UI doesn\'t show'],
     ['Exfiltration hints', 'References to SSH keys, cloud credentials, or sending data to an outside URL'],
     ['Rug pulls', 'Tool definitions that changed since you last scanned this server, shown as a diff'],
+    ['Scope creep', 'Tools added since your last scan, annotations that newly allow writes or deletes, and token scopes that grew'],
     ['Tool shadowing', 'Two or more tools listed under the same name, so the client may call one you did not review'],
     ['Active auth checks (optional)', 'Whether the server rejects missing or forged credentials and requests from a foreign web Origin'],
     ['Deep scan (optional)', 'A semantic review with the Claude API for attacks that no fixed pattern matches'],
@@ -4307,12 +4478,15 @@ function renderVerdictSkeleton(c) {
   </div>`;
 }
 
+const GROWTH_CATEGORIES = new Set(['tool-added', 'capability-growth', 'scope-growth']);
+
 // `unscored` holds the findings from checks the user runs on demand: returned content and the
 // active auth checks. They are not scored, but a high one still sets the verdict.
 function verdictFor(s, unscored = []) {
   const n = { high: 0, medium: 0, low: 0 };
   [...s.findings, ...unscored].forEach(f => { if (f.severity in n) n[f.severity]++; });
-  const toolHigh = s.findings.some(f => f.severity === 'high' && f.category !== 'rug-pull' && f.category !== 'auth');
+  const toolHigh = s.findings.some(f => f.severity === 'high' && !['rug-pull', 'auth', 'scope-growth'].includes(f.category));
+  const scopeHigh = s.findings.some(f => f.severity === 'high' && f.category === 'scope-growth');
   const authHigh = [...s.findings, ...unscored].some(f => f.severity === 'high' && (f.category === 'auth' || f.category === 'auth-probe'));
   const returnedHigh = unscored.some(f => f.severity === 'high' && RETURNED_CONTENT_KINDS.has(findingKind(f)));
   if (authHigh && !toolHigh && !returnedHigh) return { n, tone: 'high',
@@ -4321,6 +4495,9 @@ function verdictFor(s, unscored = []) {
   if (toolHigh) return { n, tone: 'high',
     title: 'Do not connect this server to an agent until reviewed',
     sub: 'High-severity findings: definitions contain patterns used to steer the calling model or exfiltrate data through it.' };
+  if (scopeHigh) return { n, tone: 'high',
+    title: 'The token gained broad access since your last scan',
+    sub: 'It now carries broad scopes it did not have before (scope creep, OWASP MCP02). Accept them only if the extra access is intended.' };
   if (returnedHigh) return { n, tone: 'high',
     title: 'Content returned by this server tries to steer the model',
     sub: 'A tool result, resource or prompt contains instructions aimed at the agent (indirect prompt injection). See Returned Content below.' };
@@ -4328,6 +4505,10 @@ function verdictFor(s, unscored = []) {
   if (s.findings.some(f => f.severity === 'high')) return { n, tone: 'medium',
     title: 'Tool definitions changed since your last scan: review the diff',
     sub: 'A changed definition can be a normal update or a rug pull. The old pin stays until you confirm the change.' };
+  const notableMedium = [...s.findings, ...unscored].filter(f => f.severity === 'medium' || f.severity === 'high');
+  if (notableMedium.length && notableMedium.every(f => GROWTH_CATEGORIES.has(f.category))) return { n, tone: 'medium',
+    title: 'Tools or permissions grew since your last scan',
+    sub: 'The server added tools or widened what they declare, or the token gained scopes. Normal updates and scope creep look the same: approve only what you expected.' };
   if (n.medium) return { n, tone: 'medium',
     title: 'Review the findings before connecting',
     sub: 'Medium-severity patterns were found. They may be benign, but check them before an agent relies on these tools.' };
@@ -4339,19 +4520,26 @@ function verdictFor(s, unscored = []) {
     sub: 'This does not prove the server is safe: obfuscated or paraphrased attacks can pass heuristics. Run a deep scan for a semantic check.' };
 }
 
+// "2 changed · 1 added · 1 removed since last scan", for the verdict and the reports.
+function pinningSummary(s) {
+  if (!s.toolCount) return 'No tools to pin';
+  if (!s.pinnedBefore) return 'First scan of this URL: definitions pinned';
+  const count = cat => s.findings.filter(f => f.category === cat).length;
+  const parts = [[count('rug-pull'), 'changed'], [count('tool-added'), 'added'], [count('tool-removed'), 'removed'],
+    [count('capability-growth'), 'with wider annotations']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`);
+  return parts.length ? `${parts.join(' · ')} since last scan` : 'Matches the pinned definitions';
+}
+
 function renderVerdict(s) {
   const g = poisonGrade(s.overall);
   const v = verdictFor(s, unscoredFindings());
   const flagged = new Set(s.findings.filter(f => f.tool && f.severity !== 'info').map(f => f.tool));
   const clean = Math.max(0, s.toolCount - flagged.size);
-  const changed = s.findings.filter(f => f.category === 'rug-pull').length;
   const chip = (cls, label, count) => count ? `<span class="vchip vchip-${cls}">${label} ${count}</span>` : '';
   const rc = returnedCheckCounts();
   const rcTotal = rc['tool-result'] + rc['resource-content'] + rc['prompt-content'];
   const returnedText = rcTotal ? `${plural(rcTotal, 'response')} checked · not scored` : 'Checked when you run a tool, read a resource or get a prompt';
-  const rugText = !s.toolCount ? 'No tools to pin' : !s.pinnedBefore
-    ? 'First scan of this URL: definitions pinned'
-    : changed ? `${changed} definition${changed !== 1 ? 's' : ''} changed since last scan` : 'Matches the pinned definitions';
+  const rugText = pinningSummary(s);
   const deep = claudeApiDisabled
     ? `<div class="vcov"><b>Deep scan</b><span>Disabled on this deployment</span></div>`
     : `<button class="vcov vcov-cta" onclick="runDeepScanFromVerdict()"><b>Run deep scan →</b><span>Semantic review with the Claude API</span></button>`;
@@ -4649,6 +4837,43 @@ function jumpToReturnedContent() {
 // schema come from a third-party MCP server and are not safe to inline as a JS string literal
 // in an HTML attribute (see the maskToken() history above for exactly this class of bug).
 let _rugPullStore = {};
+// Same idea for findings the user can accept (a new tool, wider annotations, new token scopes):
+// the payload is looked up by the per-render id, never inlined into onclick.
+let _approveStore = {};
+
+// Pins what the finding flagged, so the same thing isn't flagged again on this server.
+function approveFinding(uid) {
+  const a = _approveStore[uid];
+  const btn = document.getElementById(`${uid}-approve`);
+  const statusEl = document.getElementById(`${uid}-approve-status`);
+  if (!a || !btn) return;
+  btn.disabled = true;
+  try {
+    if (a.type === 'scopes') {
+      const pins = _loadScopePins();
+      pins[a.key] = { scopes: a.scopes, at: Date.now() };
+      _saveScopePins(pins);
+    } else {
+      const all = _loadToolSnapshots();
+      all[a.serverUrl] = all[a.serverUrl] || {};
+      const pins = _pinsFor(all[a.serverUrl][a.toolName]);
+      if (a.type === 'tool') {
+        if (!pins.some(p => p.sig === a.entry.sig)) pins.push(a.entry);
+      } else if (a.type === 'annotations') {
+        const p = pins.find(x => x.sig === a.sig);
+        if (p) p.annotations = a.annotations;
+      }
+      if (pins.length) all[a.serverUrl][a.toolName] = _packPins(pins);
+      _saveToolSnapshots(all);
+    }
+    btn.textContent = '✓ Accepted';
+    decrementHistoryRugPull(a.serverUrl);
+    if (statusEl) statusEl.textContent = 'Won\'t be flagged again on this server unless it changes further.';
+  } catch (e) {
+    btn.disabled = false;
+    if (statusEl) statusEl.textContent = `Failed to update: ${e.message || e}`;
+  }
+}
 
 function renderPoisoningCardBody(s) {
   const g = poisonGrade(s.overall);
@@ -4657,6 +4882,7 @@ function renderPoisoningCardBody(s) {
   const sorted = [...s.findings].sort((a, b) => order[a.severity] - order[b.severity]);
 
   _rugPullStore = {};
+  _approveStore = {};
   const findingsHtml = sorted.map((f, idx) => renderFindingItem(f, `rp-${idx}`)).join('');
 
   return `<div id="poison-card-body">
@@ -4699,6 +4925,12 @@ function renderFindingItem(f, uid) {
   if (f.category === 'rug-pull' && f.rugPull) {
     _rugPullStore[uid] = f.rugPull;
     rugPullUi = renderRugPullReview(uid, f.rugPull);
+  } else if (f.approve) {
+    _approveStore[uid] = f.approve;
+    const label = { tool: 'Approve this tool', annotations: 'Accept the new annotations', scopes: 'Accept these scopes' }[f.approve.type];
+    rugPullUi = `<div class="rugpull-actions">
+      <button class="btn-sm" id="${uid}-approve" onclick="approveFinding('${uid}')">✓ ${escHtml(label)}</button>
+      <span class="rugpull-status" id="${uid}-approve-status"></span></div>`;
   }
 
   // Names come from the server, so jump buttons refer to the item by its index rather than
@@ -4794,7 +5026,7 @@ async function confirmRugPullUpdate(rpId) {
     // Replace only the pin this finding was raised against, so the other definitions of a
     // duplicated tool name keep their own pins (see checkRugPull).
     const pins = _pinsFor(all[rp.serverUrl][rp.toolName]);
-    const entry = { sig, description: rp.newDescription || '', inputSchema: rp.newSchema || {} };
+    const entry = { sig, description: rp.newDescription || '', inputSchema: rp.newSchema || {}, annotations: rp.newAnnotations || null };
     const k = pins.findIndex(p => p.sig === rp.oldSig);
     if (k >= 0) pins[k] = entry;
     else if (!pins.some(p => p.sig === sig)) pins.push(entry);
