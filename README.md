@@ -1,4 +1,4 @@
-# 🛡️ MCP Security Scanner & Inspector
+# <img src="docs/brand-icon.svg" alt="" height="32"> MCP Security Scanner & Inspector
 
 **Detect tool poisoning, rug pulls, and hidden prompt injection in remote MCP servers — before your AI agent trusts them.**
 
@@ -8,8 +8,8 @@
 
 **English** | [日本語](README.ja.md)
 
-![Scanning a malicious MCP server](mcp-server-tester2.png)
-*Scanning [bad-mcp](https://github.com/ytkoka/bad-mcp), a deliberately malicious server: ASCII smuggling, a rug pull, and hidden prompt injection — all flagged.*
+![Scanning a malicious MCP server: grade F verdict, highlighted evidence, and the diff of a rug-pulled tool](mcp-server-tester.gif)
+*Scanning [bad-mcp](https://github.com/ytkoka/bad-mcp), a deliberately malicious server: the first scan flags ASCII smuggling and credential harvesting; the second catches a rug pull and shows the changed tool definition as a diff.*
 
 ## What it catches
 

@@ -1,4 +1,4 @@
-# 🛡️ MCP Security Scanner & Inspector
+# <img src="docs/brand-icon.svg" alt="" height="32"> MCP Security Scanner & Inspector
 
 **AI エージェントが信頼する前に、リモート MCP サーバーのツールポイズニング・Rug Pull・隠れたプロンプトインジェクションを検出します。**
 
@@ -10,8 +10,8 @@
 
 > ⚠️ 本ドキュメントは README.md(英語版)の日本語訳です。内容に差異がある場合は英語版を正としてください。
 
-![悪意のある MCP サーバーのスキャン例](mcp-server-tester2.png)
-*意図的に悪意を持たせたテスト用サーバー [bad-mcp](https://github.com/ytkoka/bad-mcp) をスキャンした例:ASCII smuggling、Rug Pull、隠れたプロンプトインジェクションをすべて検出。*
+![悪意のある MCP サーバーのスキャン例：グレード F の判定、証拠のハイライト、Rug Pull されたツールの差分](mcp-server-tester.gif)
+*意図的に悪意を持たせたテスト用サーバー [bad-mcp](https://github.com/ytkoka/bad-mcp) をスキャンした例：1 回目のスキャンで ASCII smuggling や認証情報の要求を検出し、2 回目で Rug Pull を検出して変更されたツール定義を差分で表示。*
 
 ## 検出できるもの
 
