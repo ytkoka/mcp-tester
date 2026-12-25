@@ -19,10 +19,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      # Node runs the browser's scan code, so tests/test_scanner_parity.py can check that
-      # scanner.py finds exactly the same things.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
       - run: python -m pip install -e . pytest
       - run: python -m pytest -q

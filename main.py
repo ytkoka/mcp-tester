@@ -15,7 +15,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from slowapi import Limiter
@@ -26,6 +26,8 @@ from mcp.client.session import DEFAULT_CLIENT_INFO
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.client.sse import sse_client
 from mcp.types import LATEST_PROTOCOL_VERSION
+
+import scanner
 
 try:
     import tiktoken as _tiktoken
@@ -1735,13 +1737,25 @@ async def fetch_server(url: str, auth: AuthConfig, transport: str) -> dict:
 @limiter.limit("10/minute")
 async def connect_to_mcp(request: Request, req: ConnectRequest):
     try:
-        return await fetch_server(req.url, req.auth, req.transport)
+        data = await fetch_server(req.url, req.auth, req.transport)
+        data["readiness"] = scanner.readiness(data.get("tools") or [])
+        return data
     except Exception as e:
         logger.exception("Connection failed")
         return JSONResponse(
             status_code=400,
             content={"success": False, "error": str(e), "error_type": type(e).__name__},
         )
+
+
+def _returned_check(items: list, kind: str) -> dict:
+    """What a call returned, checked for injection and credentials (scanner.scan_returned).
+    A failing check is reported next to the content rather than hiding it."""
+    try:
+        return {"returned_findings": [scanner.annotate(f) for f in scanner.scan_returned(items, kind)]}
+    except Exception as e:
+        logger.exception("Returned-content check failed")
+        return {"returned_findings": None, "returned_check_error": f"{type(e).__name__}: {e}"}
 
 
 @app.post("/api/execute")
@@ -1760,6 +1774,7 @@ async def execute_tool_api(request: Request, req: ExecuteRequest):
             "tool_name": req.tool_name,
             "is_error": is_error,
             "content": content,
+            **_returned_check(content, "tool-result"),
             "exec_time_ms": exec_ms,
             "transport_used": transport_used,
         }
@@ -1786,6 +1801,7 @@ async def read_resource_api(request: Request, req: ReadResourceRequest):
             "success": True,
             "uri": req.resource_uri,
             "contents": contents,
+            **_returned_check(contents, "resource-content"),
             "exec_time_ms": exec_ms,
             "transport_used": transport_used,
         }
@@ -1813,6 +1829,7 @@ async def get_prompt_api(request: Request, req: GetPromptRequest):
             "prompt_name": req.prompt_name,
             "description": getattr(result, "description", "") or "",
             "messages": messages,
+            **_returned_check(messages, "prompt-content"),
             "exec_time_ms": exec_ms,
             "transport_used": transport_used,
         }
@@ -1822,6 +1839,113 @@ async def get_prompt_api(request: Request, req: GetPromptRequest):
             status_code=400,
             content={"success": False, "error": str(e), "error_type": type(e).__name__},
         )
+
+
+# ── Security scan (scanner.py) ───────────────────────────────────
+# The browser keeps the pins (localStorage), so a scan here is stateless: the browser sends the
+# definitions on screen with its pins for the server, and stores the pins sent back.
+
+
+class ScanPins(BaseModel):
+    tools: Optional[dict] = None              # the pins of this server URL; None: never scanned
+    scopes: dict[str, dict] = {}              # every scope pin the browser holds, keyed by scanner.scope_pin_key
+
+
+class ScanRequest(BaseModel):
+    url: str
+    auth: AuthConfig = AuthConfig()
+    granted_scope: Optional[str] = None       # the scope an OAuth CC token response granted
+    tools: list[dict] = []
+    resources: list[dict] = []
+    prompts: list[dict] = []
+    pins: Optional[ScanPins] = None           # None: scan without pinning (Compare Mode)
+    unscored: list[dict] = []                 # returned-content and active-check findings, for the verdict
+
+
+class VerdictRequest(BaseModel):
+    findings: list[dict] = []
+    unscored: list[dict] = []
+
+
+class ReportRequest(ScanRequest):
+    format: Literal["json", "markdown", "sarif"] = "json"
+    inspected_at: str
+    server_info: dict = {}
+    transport: Optional[str] = None
+    auth_method: Optional[str] = None
+    timing: dict = {}
+    tokens: dict = {}
+    tool_costs: Optional[list[dict]] = None
+    probe: Optional[dict] = None              # the /api/auth-probe answer, when the checks ran
+    returned: list[dict] = []                 # returned-content findings, with kind and target
+    returned_counts: dict = {}
+    deep: Optional[dict] = None               # {"model", "findings"} of the deep scan, when it ran
+
+
+def _ascii_json(obj: Any) -> Response:
+    # Definitions can hold lone surrogates (hidden-character attacks), which UTF-8 cannot encode:
+    # escaping everything keeps them intact.
+    return Response(json.dumps(obj, ensure_ascii=True), media_type="application/json")
+
+
+def _scan(req: ScanRequest) -> tuple[dict, dict, Optional[str]]:
+    """(scan, conn, scope pin key) for a scan request."""
+    conn: dict = {"url": req.url, "auth": req.auth.model_dump()}
+    if req.granted_scope is not None:
+        conn["grantedScope"] = req.granted_scope
+    if req.pins is None:
+        return scanner.scan_definitions(req.tools, req.resources, req.prompts, conn), conn, None
+    key = scanner.scope_pin_key(conn) if scanner.token_scopes(conn) is not None else None
+    prev_scopes = (req.pins.scopes.get(key) or {}).get("scopes") if key else None
+    s = scanner.scan_server(req.tools, req.resources, req.prompts, conn,
+                            {"tools": req.pins.tools, "scopes": prev_scopes}, server_url=req.url)
+    return s, conn, key
+
+
+@app.post("/api/scan")
+@limiter.limit("60/minute")
+async def scan_api(request: Request, req: ScanRequest):
+    s, conn, key = _scan(req)
+    grade = scanner.poison_grade(s["overall"])
+    nxt = s.get("nextPins")
+    return _ascii_json({
+        "findings": [scanner.annotate(f) for f in s["findings"]],
+        "overall": s["overall"], "grade": grade["grade"], "grade_label": grade["label"],
+        "toolCount": s["toolCount"], "resourceCount": s["resourceCount"], "promptCount": s["promptCount"],
+        "pinnedBefore": s.get("pinnedBefore", False),
+        "pinning_summary": scanner.pinning_summary(s) if req.pins is not None else None,
+        "connection_summary": scanner.connection_security_summary(conn),
+        "verdict": scanner.verdict_for(s["findings"], req.unscored),
+        "next_pins": {"tools": nxt["tools"], "scope_key": key, "scopes": nxt["scopes"]} if nxt else None,
+    })
+
+
+@app.post("/api/verdict")
+@limiter.limit("120/minute")
+async def verdict_api(request: Request, req: VerdictRequest):
+    """The verdict again, once returned content or the active auth checks add findings."""
+    return scanner.verdict_for(req.findings, req.unscored)
+
+
+@app.post("/api/report")
+@limiter.limit("20/minute")
+async def report_api(request: Request, req: ReportRequest):
+    """The report export: the definitions are scanned again with the browser's pins (nothing is
+    pinned by exporting) and the report built as the CLI builds it."""
+    s, conn, _ = _scan(req)
+    rc = req.returned_counts
+    report = scanner.build_report(
+        version=scanner.package_version(), inspected_at=req.inspected_at, url=req.url, conn=conn,
+        server_info=req.server_info, transport=req.transport, tools=req.tools, resources=req.resources,
+        prompts=req.prompts, scan=s, probe=req.probe, timing=req.timing, tokens=req.tokens,
+        rug_pull=scanner.pinning_summary(s), returned=req.returned,
+        returned_counts={k: rc.get(k, 0) for k in ("tool-result", "resource-content", "prompt-content")},
+        deep=req.deep, auth_method=req.auth_method, tool_costs=req.tool_costs)
+    if req.format == "markdown":
+        return {"content": scanner.render_markdown(report)}
+    if req.format == "sarif":
+        return {"content": json.dumps(scanner.render_sarif(report), indent=2, ensure_ascii=False)}
+    return {"content": json.dumps(report, indent=2, ensure_ascii=False)}
 
 
 # ── Active auth checks (OWASP MCP07) ─────────────────────────────

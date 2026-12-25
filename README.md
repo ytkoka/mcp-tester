@@ -46,7 +46,7 @@ No install? Use the [live demo](https://mcp-tester-gsei.onrender.com) (free tier
 | **Rug Pull detection** | Flags a tool whose description/schema silently changed since last connect to the same server, with a line-by-line diff and an explicit review-and-confirm step before the pinned definition is updated |
 | **Deep scan with Claude API** | Optional deeper scan of tool definitions via the Claude API |
 | **Auth Inspector** | After connecting, shows the auth method used, headers sent, decoded access token claims (exp, iss, sub, scope), and OAuth endpoints; SSO access tokens are cached and reused until expiry |
-| **Export report** | Download a security report as Markdown or JSON (verdict, scan coverage, findings with evidence and what to do, plus server info, timing and scores), or the findings as SARIF 2.1.0 — secrets redacted, built-in disclaimer, generated entirely client-side |
+| **Export report** | Download a security report as Markdown or JSON (verdict, scan coverage, findings with evidence and what to do, plus server info, timing and scores), or the findings as SARIF 2.1.0 — secrets redacted, built-in disclaimer, built by the same code as the CLI |
 | **Tool inspection** | Lists all tools with name, description, parameter breakdown, and input schema |
 | **Resource inspection** | Lists all resources with URI, name, mimeType; read any resource to view its contents |
 | **Prompt inspection** | Lists all prompts with arguments; fill in arguments and render the prompt messages |
@@ -294,9 +294,9 @@ Required fields, the SSO flow, and Advanced Settings: see [docs/auth.md](docs/au
 ```
 mcp-tester/
 ├── main.py          # FastAPI app — MCP client, OAuth endpoints, token counting
-├── scanner.py       # Heuristic scan, verdict and reports (used by the CLI; parity-tested against the UI)
+├── scanner.py       # Heuristic scan, pinning, verdict and reports (used by the UI and the CLI)
 ├── cli.py           # `mcp-tester scan` for the command line and CI
-├── tests/           # pytest; the parity test runs the UI's scan code under Node
+├── tests/           # pytest; scanner.py is checked against the browser scan it replaced (fixtures/browser_golden.json)
 ├── pyproject.toml   # Project metadata
 ├── run.sh           # Startup script
 ├── docs/            # Detailed feature docs (and the GitHub Pages site)
@@ -329,7 +329,7 @@ mcp-tester/
 
 Hot-reload is a development convenience, not something the distributed package does: the `mcp-tester` / `remote-mcp-server-tester` console scripts (installed via `pip install remote-mcp-server-tester`) run with reload disabled, since there's no source tree to watch in an installed environment and `watchfiles` would otherwise just spam "change detected" against `site-packages`.
 
-Run the tests with `uv run --group dev pytest` (or `pip install pytest` and `pytest`). `tests/test_scanner_parity.py` needs Node: it runs the UI's scan code and checks that `scanner.py` finds the same things, so change a rule in both places.
+Run the tests with `uv run --group dev pytest` (or `pip install pytest` and `pytest`). Every check lives in `scanner.py`, which the UI calls through `/api/scan`; when you change a rule on purpose, update the expected results in `tests/fixtures/browser_golden.json` for the cases it affects.
 
 ```bash
 # Run on a different port

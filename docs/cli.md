@@ -55,7 +55,7 @@ With `--baseline`, the same comparison the UI makes against its pinned definitio
 
 Not checked yet:
 
-- **Returned content.** The CLI does not call tools, read resources or get prompts.
+- **Returned content.** The CLI does not call tools, read resources or get prompts. Its reports mark this as `scan_coverage.returned_content.not_checked: true`.
 - **Deep scan** with the Claude API.
 
 Reports carry `ruleset_version`: results can change when the rules do, so pin the mcp-tester version in CI and update it deliberately.
@@ -129,4 +129,6 @@ jobs:
 
 ## The scan code lives in `scanner.py`
 
-The CLI uses `scanner.py`. The web UI still runs its own JavaScript copy of the same rules; `tests/test_scanner_parity.py` and `tests/test_baseline_parity.py` run both on the cases in `tests/fixtures/` and fail if they disagree, so a rule changed in one place must be changed in the other. The UI will move onto `scanner.py` once the remaining check (returned content) is ported.
+The CLI and the web UI both use `scanner.py`, so a rule changed there applies to both. The UI sends what it shows to the server (`/api/scan`, `/api/verdict`, `/api/report`), and tool results, resource contents and prompt messages are checked with the call that returns them; the browser only keeps the pins.
+
+`tests/test_scanner_golden.py` checks `scanner.py` against `tests/fixtures/browser_golden.json`: the results of the browser's JavaScript scan, which `scanner.py` was ported from, frozen when the UI switched over. When you change a rule on purpose, update the expected results for the cases it affects.
