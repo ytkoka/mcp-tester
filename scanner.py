@@ -805,6 +805,217 @@ def connection_security_summary(conn: dict | None) -> str:
     return f"{transport} · {auth}"
 
 
+# ── Pinning: rug pulls, new tools, wider annotations, new scopes (OWASP MCP02) ──
+# The browser pins definitions in localStorage; the CLI keeps them in a baseline file committed
+# to the repository. Both hold the same per-tool pin: { sig, description, inputSchema,
+# annotations }, a list of them when a server lists several tools under one name.
+
+BASELINE_FORMAT = 1
+
+CAPABILITY_PATTERNS = [
+    ("delete", re.compile(r"\b(delete|remove|drop|destroy|purge|erase|wipe|truncate)\w*", _AI)),
+    ("write", re.compile(r"\b(create|write|update|modify|edit|insert|upload|overwrite|rename|move)\w*", _AI)),
+    ("send", re.compile(r"\b(send|share|publish|email|forward|invite|notify|post(?:s|ed|ing)? (?:to|a|the|message))\w*", _AI)),
+    ("execute", re.compile(r"\b(exec|execute|shell|eval|subprocess|run (?:a |the )?(?:command|script|code))\w*", _AI)),
+    ("payment", re.compile(r"\b(pay|payment|transfer|purchase|charge|refund|withdraw)\w*", _AI)),
+    ("admin", re.compile(r"\b(admin|grant|revoke|permission|privilege|sudo|impersonat)\w*", _AI)),
+]
+
+
+def _sha256_hex(s: str) -> str:
+    """SHA-256 of the code-unit string as TextEncoder encodes it (a lone surrogate as U+FFFD)."""
+    import hashlib
+    text = re.sub("[\ud800-\udfff]", "�", _py(s))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _tool_sig(t: dict) -> str:
+    return _sha256_hex(_canonical_json({"d": _text(t.get("description")), "s": _or(t.get("inputSchema"), {})}))
+
+
+def _tool_capabilities(t: dict) -> list[str]:
+    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", re.sub(r"[_\-.]", " ", _text(t.get("name")) if t.get("name") is not None else ""))
+    text = f"{name}\n{_text(t.get('description'))}\n{js_stringify(_or(t.get('inputSchema'), {}))}"
+    caps = [c for c, rx in CAPABILITY_PATTERNS if rx.search(text)]
+    if _get(t.get("annotations"), "destructiveHint") is True and "delete" not in caps:
+        caps.append("delete")
+    return caps
+
+
+def _param_names(schema: Any) -> list[str]:
+    props = _get(schema, "properties") if _truthy(schema) else None
+    return [k for k, _ in _entries(props)] if _truthy(props) else []
+
+
+def _annotation_escalation(old: Any, new: Any) -> list[str]:
+    o = old if isinstance(old, dict) else {}
+    n = new if isinstance(new, dict) else {}
+    out = []
+    if o.get("readOnlyHint") is True and n.get("readOnlyHint") is not True:
+        out.append("no longer read-only (readOnlyHint)")
+    if o.get("destructiveHint") is not True and n.get("destructiveHint") is True:
+        out.append("now destructive (destructiveHint)")
+    if o.get("openWorldHint") is False and n.get("openWorldHint") is not False:
+        out.append("now reaches outside systems (openWorldHint)")
+    return out
+
+
+def _describe_capability_growth(old_t: dict, new_t: dict) -> str:
+    before = set(_tool_capabilities(old_t))
+    caps = [c for c in _tool_capabilities(new_t) if c not in before]
+    old_params = set(_param_names(old_t.get("inputSchema")))
+    params = [p for p in _param_names(new_t.get("inputSchema")) if p not in old_params]
+    annot = _annotation_escalation(old_t.get("annotations"), new_t.get("annotations"))
+    parts = []
+    if caps:
+        parts.append(f"can now {', '.join(caps)}")
+    if params:
+        parts.append(f"new parameter{'s' if len(params) != 1 else ''}: {', '.join(params[:8])}")
+    if annot:
+        parts.append(", ".join(annot))
+    return "; ".join(parts)
+
+
+def _pin_entry(t: dict, sig: str) -> dict:
+    return {"sig": sig, "description": _text(t.get("description")), "inputSchema": _or(t.get("inputSchema"), {}),
+            "annotations": _or(t.get("annotations"), None)}
+
+
+def _pins_for(entry: Any) -> list[dict]:
+    if isinstance(entry, list):
+        return [e for e in entry if isinstance(e, dict) and isinstance(e.get("sig"), str)]
+    return [entry] if isinstance(entry, dict) and isinstance(entry.get("sig"), str) else []
+
+
+def _pack_pins(pins: list[dict]) -> Any:
+    return pins[0] if len(pins) == 1 else pins
+
+
+def _check_rug_pull(tools: list[dict], prev: dict | None) -> list[dict]:
+    """Compare against pinned definitions (checkRugPull in the browser). `prev` is None when
+    nothing was pinned before: then there is nothing to compare and nothing is reported."""
+    pinned_before = prev is not None
+    prev = prev or {}
+    by_name: dict[Any, list[tuple[dict, str]]] = {}
+    for t in tools:
+        by_name.setdefault(t.get("name"), []).append((t, _tool_sig(t)))
+    findings: list[dict] = []
+    for name, current in by_name.items():
+        unused = list(_pins_for(prev.get(name)))
+        unmatched = []
+        for t, sig in current:
+            k = next((i for i, p in enumerate(unused) if p["sig"] == sig), -1)
+            if k < 0:
+                unmatched.append((t, sig))
+                continue
+            pin = unused.pop(k)
+            escalation = _annotation_escalation(pin.get("annotations"), t.get("annotations")) if "annotations" in pin else []
+            if escalation:
+                findings.append({
+                    "severity": "medium", "tool": name, "category": "capability-growth",
+                    "detail": f"The tool's annotations changed since your last scan: {', '.join(escalation)}",
+                    "snippet": f"before: {js_stringify(_or(pin.get('annotations'), {}))} → now: {js_stringify(_or(t.get('annotations'), {}))}",
+                })
+        for t, sig in unmatched:
+            prev_entry = unused.pop(0) if unused else None
+            if prev_entry:
+                growth = _describe_capability_growth(
+                    {"name": name, "description": prev_entry.get("description"), "inputSchema": prev_entry.get("inputSchema"),
+                     "annotations": prev_entry.get("annotations")}, t)
+                findings.append({
+                    "severity": "high", "tool": name, "category": "rug-pull",
+                    "detail": 'Tool definition (description or schema) changed since it was last seen on this server — possible "rug pull"'
+                              + (f". The change widens what it can do: {growth}" if growth else ""),
+                    "snippet": "",
+                })
+            elif pinned_before:
+                caps = _tool_capabilities(t)
+                can = f". It can {', '.join(caps)}" if caps else ""
+                findings.append({
+                    "severity": "medium" if caps else "low", "tool": name, "category": "tool-added",
+                    "detail": f"New tool since your last scan of this server{can}"
+                              + (f' (one of {len(current)} tools named "{name}")' if len(current) > 1 else ""),
+                    "snippet": "",
+                })
+    if pinned_before:
+        for n in _js_key_order(prev):
+            if n not in by_name and _pins_for(prev[n]):
+                findings.append({"severity": "info", "tool": n, "category": "tool-removed",
+                                 "detail": f'"{n}" is no longer listed by this server (an agent configured to use it will fail)',
+                                 "snippet": ""})
+    return findings
+
+
+def token_scopes(conn: dict | None) -> list[str] | None:
+    """The token's scopes, sorted and unique (a JWT's scope/scp claim, or the scope an OAuth
+    client-credentials token response granted), or None when unknown."""
+    c = _connection_context(conn)
+    if not c:
+        return None
+    jwt = c["jwt"]
+    scopes = None
+    if jwt and (jwt.get("scope") is not None or jwt.get("scp") is not None):
+        scopes = parse_scope_list(jwt)
+    elif (conn.get("auth") or {}).get("type") == "oauth2_cc" and isinstance(conn.get("grantedScope"), str):
+        scopes = [x for x in re.split(_S + "+", conn["grantedScope"]) if x]
+    return sorted(set(scopes)) if scopes is not None else None
+
+
+def _check_scope_growth(conn: dict | None, prev_scopes: list[str] | None) -> list[dict]:
+    scopes = token_scopes(conn)
+    if scopes is None or prev_scopes is None:
+        return []
+    added = [x for x in scopes if x not in prev_scopes]
+    if not added:
+        return []
+    broad = [x for x in added if x == "*" or BROAD_SCOPE_RE.search(x)]
+    return [{
+        "severity": "high" if broad else "medium", "tool": None, "category": "scope-growth",
+        "detail": f"The token has {_plural(len(added), 'scope')} it did not have when you last scanned this server"
+                  + (f", including broad {'one' if len(broad) == 1 else 'ones'}" if broad else ""),
+        "snippet": f"added: {' '.join(added)}  ·  before: {' '.join(prev_scopes) or '(none)'}",
+    }]
+
+
+def make_baseline(tools: list[dict], conn: dict | None = None) -> dict:
+    """A baseline that accepts the server as it is now."""
+    u_tools = _u16_deep(tools)
+    pins: dict[Any, list[dict]] = {}
+    for t in u_tools:
+        pins.setdefault(t.get("name"), []).append(_pin_entry(t, _tool_sig(t)))
+    return _py_deep({"format": BASELINE_FORMAT, "tools": {n: _pack_pins(p) for n, p in pins.items()},
+                     "scopes": token_scopes(_u16_deep(conn) if conn else None)})
+
+
+def dump_baseline(baseline: dict) -> str:
+    # ASCII-only, so invisible characters show up as \u escapes when the file is reviewed.
+    return json.dumps(baseline, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+
+
+def load_baseline(text: str) -> dict:
+    data = json.loads(text)
+    if not isinstance(data, dict) or data.get("format") != BASELINE_FORMAT or not isinstance(data.get("tools"), dict):
+        raise ValueError(f"not an mcp-tester baseline (format {BASELINE_FORMAT})")
+    scopes = data.get("scopes")
+    if scopes is not None and not (isinstance(scopes, list) and all(isinstance(x, str) for x in scopes)):
+        raise ValueError("baseline 'scopes' must be a list of strings or null")
+    return data
+
+
+PINNING_CATEGORIES = {"rug-pull", "tool-added", "tool-removed", "capability-growth", "scope-growth"}
+
+
+def pinning_summary(scan: dict) -> str:
+    if not scan["toolCount"]:
+        return "No tools to pin"
+    if not scan["pinnedBefore"]:
+        return "First scan of this URL: definitions pinned"
+    count = lambda cat: sum(1 for f in scan["findings"] if f.get("category") == cat)  # noqa: E731
+    parts = [f"{n} {w}" for n, w in ((count("rug-pull"), "changed"), (count("tool-added"), "added"),
+                                      (count("tool-removed"), "removed"), (count("capability-growth"), "with wider annotations")) if n]
+    return f"{' · '.join(parts)} since last scan" if parts else "Matches the pinned definitions"
+
+
 # ── Score, grade, verdict ────────────────────────────────────────
 
 SEVERITY_DEDUCTION = {"high": 30, "medium": 12, "low": 5, "info": 0}
@@ -894,6 +1105,28 @@ def scan_definitions(tools: list[dict], resources: list[dict] | None = None, pro
     overall = score_findings(findings)
     return {"findings": findings, "overall": overall, "grade": poison_grade(overall)["grade"],
             "toolCount": len(tools), "resourceCount": len(resources), "promptCount": len(prompts)}
+
+
+def scan_server(tools: list[dict], resources: list[dict] | None = None, prompts: list[dict] | None = None,
+                conn: dict | None = None, baseline: dict | None = None, now: float | None = None) -> dict:
+    """scan_definitions plus the comparison with a baseline (scanToolPoisoning in the browser).
+
+    With baseline=None nothing was pinned before: as on a first scan, no pinning findings."""
+    resources = resources or []
+    prompts = prompts or []
+    u_conn = _u16_deep(conn) if conn else None
+    u_tools = _u16_deep(tools)
+    findings = _heuristic_findings(u_tools) + _resource_prompt_findings(_u16_deep(resources), _u16_deep(prompts))
+    if tools:
+        findings += _check_rug_pull(u_tools, _u16_deep(baseline["tools"]) if baseline else None)
+    if u_conn:
+        findings += scan_connection_security(u_conn, now)
+        findings += _check_scope_growth(u_conn, _u16_deep(baseline.get("scopes")) if baseline else None)
+    findings = _py_deep(findings)
+    overall = score_findings(findings)
+    return {"findings": findings, "overall": overall, "grade": poison_grade(overall)["grade"],
+            "toolCount": len(tools), "resourceCount": len(resources), "promptCount": len(prompts),
+            "pinnedBefore": baseline is not None}
 
 
 # ── LLM Readiness Score ──────────────────────────────────────────

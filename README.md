@@ -256,7 +256,7 @@ Color coding: green < 500 ms · yellow < 2 s · red ≥ 2 s. Click **▶ Timing 
 mcp-tester scan https://mcp.example.com/mcp --bearer-token-env MCP_TOKEN --sarif results.sarif --fail-on high
 ```
 
-Runs the definition and auth & transport checks without the UI and exits `1` when a finding reaches `--fail-on` (`2` when the scan could not run), so a CI job can fail on it. Writes JSON, SARIF and Markdown reports; reads credentials from environment variables; `--active-auth` adds the active auth checks. Rug-pull comparison and returned content are not in the CLI yet. See [docs/cli.md](docs/cli.md), including a GitHub Actions example.
+Runs the definition and auth & transport checks without the UI and exits `1` when a finding reaches `--fail-on` (`2` when the scan could not run), so a CI job can fail on it. Writes JSON, SARIF and Markdown reports; reads credentials from environment variables; `--active-auth` adds the active auth checks. With `--baseline`, a file committed to the repository takes the place of the browser's pins, so rug pulls, new tools and new token scopes fail the build too. Returned content is not in the CLI yet. See [docs/cli.md](docs/cli.md), including a GitHub Actions example.
 
 ---
 

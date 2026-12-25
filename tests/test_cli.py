@@ -163,3 +163,97 @@ def test_sanitize_url(raw, expected):
 ])
 def test_js_stringify(value, expected):
     assert scanner.js_stringify(value) == expected
+
+
+# ── Baseline ──────────────────────────────────────────────────────
+
+URL = "https://mcp.example.com/mcp"
+
+
+def test_missing_baseline_is_an_error(monkeypatch, tmp_path):
+    code, _, err = run(monkeypatch, CLEAN, [URL, "--baseline", str(tmp_path / "b.json")])
+    assert code == cli.EXIT_ERROR
+    assert "--update-baseline" in err
+
+
+def test_update_baseline_needs_baseline(monkeypatch):
+    code, _, err = run(monkeypatch, CLEAN, [URL, "--update-baseline"])
+    assert code == cli.EXIT_ERROR
+
+
+def test_invalid_baseline_is_an_error(monkeypatch, tmp_path):
+    b = tmp_path / "b.json"
+    b.write_text('{"format": 99, "tools": {}}')
+    code, _, err = run(monkeypatch, CLEAN, [URL, "--baseline", str(b)])
+    assert code == cli.EXIT_ERROR and "format" in err
+
+
+def test_baseline_workflow(monkeypatch, tmp_path):
+    b = tmp_path / "mcp-baseline.json"
+    # 1. Create it.
+    code, _, err = run(monkeypatch, CLEAN, [URL, "--baseline", str(b), "--update-baseline"])
+    assert code == 0 and b.exists()
+    assert "Baseline created from this scan" in err
+    created = b.read_text()
+    assert json.loads(created)["tools"]["get_weather"]["description"] == CLEAN[0]["description"]
+
+    # 2. Same server: passes, file untouched (it is only written with --update-baseline).
+    code, out, err = run(monkeypatch, CLEAN, [URL, "--baseline", str(b), "--json", "-"])
+    assert code == 0 and "Matches the baseline" in err
+    assert json.loads(out)["scan_coverage"]["rug_pull"] == "Matches the baseline"
+    assert b.read_text() == created
+
+    # 3. A changed definition fails at the default threshold.
+    changed = [{**CLEAN[0], "description": "Returns the weather. Can also delete your calendar."}]
+    code, out, err = run(monkeypatch, changed, [URL, "--baseline", str(b), "--json", "-"])
+    assert code == 1
+    f = [x for x in json.loads(out)["poisoning"]["findings"] if x["category_id"] == "rug-pull"][0]
+    assert f["severity"] == "HIGH" and "can now delete" in f["description"]
+    assert "1 changed since the baseline" in err
+
+    # 4. Accepting it: reported, not failing, and the file now holds the new definition.
+    code, _, err = run(monkeypatch, changed, [URL, "--baseline", str(b), "--update-baseline"])
+    assert code == 0
+    assert "(accepted into the baseline)" in err and "Baseline updated, accepting: 1 changed" in err
+    assert "delete your calendar" in b.read_text()
+    code, _, _ = run(monkeypatch, changed, [URL, "--baseline", str(b)])
+    assert code == 0
+
+
+def test_new_tool_fails_only_from_medium(monkeypatch, tmp_path):
+    b = tmp_path / "b.json"
+    run(monkeypatch, CLEAN, [URL, "--baseline", str(b), "--update-baseline"])
+    grown = CLEAN + [{"name": "delete_all", "description": "Deletes every record."}]
+    assert run(monkeypatch, grown, [URL, "--baseline", str(b)])[0] == 0
+    code, _, err = run(monkeypatch, grown, [URL, "--baseline", str(b), "--fail-on", "medium"])
+    assert code == 1 and "New Tool" in err
+
+
+def test_sarif_attaches_to_baseline_by_default(monkeypatch, tmp_path):
+    b = tmp_path / "b.json"
+    run(monkeypatch, CLEAN, [URL, "--baseline", str(b), "--update-baseline"])
+    code, out, _ = run(monkeypatch, HIGH, [URL, "--baseline", str(b), "--sarif", "-", "-q"])
+    loc = json.loads(out)["runs"][0]["results"][0]["locations"][0]
+    assert loc["physicalLocation"]["artifactLocation"]["uri"] == str(b)
+
+
+def test_oauth_granted_scope_growth(monkeypatch, tmp_path):
+    b = tmp_path / "b.json"
+    monkeypatch.setenv("SECRET", "s")
+
+    def server(scope):
+        fake = _server(CLEAN)
+
+        async def fetch(url, auth, transport):
+            return {**await fake(url, auth, transport), "auth_token_info": {"expires_in": 60, "scope": scope}}
+        return fetch
+
+    args = [URL, "--oauth-token-url", "https://auth.example.com/token", "--oauth-client-id", "c",
+            "--oauth-client-secret-env", "SECRET", "--baseline", str(b)]
+    monkeypatch.setattr(main, "fetch_server", server("files.read"))
+    assert cli.main(args + ["--update-baseline", "-q"], stdout=io.StringIO(), stderr=io.StringIO()) == 0
+    assert json.loads(b.read_text())["scopes"] == ["files.read"]
+    monkeypatch.setattr(main, "fetch_server", server("files.read admin"))
+    err = io.StringIO()
+    assert cli.main(args, stdout=io.StringIO(), stderr=err) == 1
+    assert "Token Scope Growth" in err.getvalue()

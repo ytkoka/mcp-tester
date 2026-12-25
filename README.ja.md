@@ -259,7 +259,7 @@ remote-mcp-server-tester
 mcp-tester scan https://mcp.example.com/mcp --bearer-token-env MCP_TOKEN --sarif results.sarif --fail-on high
 ```
 
-UI を使わずに定義の検査と Auth & Transport の検査を実行し、`--fail-on` 以上の検出があれば終了コード `1`(検査自体が実行できなければ `2`)で終わるので、CI のジョブを失敗させられます。JSON / SARIF / Markdown のレポートを出力し、認証情報は環境変数から読みます。`--active-auth` で Auth の能動検査も実行します。Rug pull の比較と返却内容の検査は、CLI ではまだ使えません。GitHub Actions の例を含め、[docs/cli.md](docs/cli.md) を参照。
+UI を使わずに定義の検査と Auth & Transport の検査を実行し、`--fail-on` 以上の検出があれば終了コード `1`(検査自体が実行できなければ `2`)で終わるので、CI のジョブを失敗させられます。JSON / SARIF / Markdown のレポートを出力し、認証情報は環境変数から読みます。`--active-auth` で Auth の能動検査も実行します。`--baseline` を指定すると、リポジトリにコミットしたファイルをブラウザのピンの代わりに使い、Rug pull・新ツール・スコープ増加でもビルドを失敗させられます。返却内容の検査は、CLI ではまだ使えません。GitHub Actions の例を含め、[docs/cli.md](docs/cli.md) を参照。
 
 ---
 
