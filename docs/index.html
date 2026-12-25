@@ -7,7 +7,9 @@
 <meta name="description" content="A security scanner and inspector for remote Model Context Protocol servers: detect tool poisoning, rug pulls and hidden prompt injection, then inspect tools, resources and prompts, token cost and definition quality." />
 <meta property="og:title" content="MCP Security Scanner" />
 <meta property="og:description" content="Scan any MCP server for tool poisoning, rug pulls and hidden prompt injection before your agent trusts it." />
-<meta property="og:image" content="https://ytkoka.github.io/mcp-tester/mcp-server-tester2.png" />
+<meta property="og:image" content="https://ytkoka.github.io/mcp-tester/mcp-server-tester.png" />
+<meta property="og:image:width" content="1280" />
+<meta property="og:image:height" content="800" />
 <meta property="og:type" content="website" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='4' fill='%230e211d'/%3E%3Cpath d='M4 12h4l2-6 4 12 2-6h4' stroke='%234fe0d2' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
 <script>
@@ -501,10 +503,10 @@
         <h2>A deliberately hostile server, caught before your agent trusts it</h2>
       </div>
       <div class="exhibit-frame">
-        <img src="mcp-server-tester2.png" alt="MCP Security Scanner results for bad-mcp: grade F verdict telling you not to connect the server, with findings for hidden Unicode, hidden prompt injection and rug pulls, and the diff of a changed tool definition." loading="lazy" width="1440" height="1227" />
+        <img src="mcp-server-tester.gif" alt="Animated scan of bad-mcp in MCP Security Scanner: a grade F verdict telling you not to connect the server, findings for hidden Unicode and credential requests with the evidence highlighted, then a second scan that flags a rug pull and opens the diff of the changed tool definition." loading="lazy" width="1280" height="800" />
         <div class="exhibit-caption">
           <span class="label">bad-mcp — a deliberately malicious test server</span>
-          ASCII smuggling and a hidden prompt injection are flagged on the first scan; when the server rewrites its tools, the next scan flags the rug pull and shows the diff. Source: <a href="https://github.com/ytkoka/bad-mcp" target="_blank" rel="noopener">github.com/ytkoka/bad-mcp</a>
+          ASCII smuggling and credential harvesting are flagged on the first scan; when the server rewrites its tools, the next scan flags the rug pull and shows the diff. Source: <a href="https://github.com/ytkoka/bad-mcp" target="_blank" rel="noopener">github.com/ytkoka/bad-mcp</a>
         </div>
       </div>
     </section>
