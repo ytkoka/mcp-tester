@@ -26,9 +26,11 @@ A separate code for errors lets a pipeline tell "the server is down" from "the s
 | `--fail-on high\|medium\|low\|never` | `high` | Lowest severity that fails the run. Info findings never fail. `never` always exits 0 after a successful scan |
 | `--json FILE` | | JSON report, same format as the UI's **Report (JSON)** export |
 | `--sarif FILE` | | SARIF 2.1.0 |
-| `--sarif-file PATH` | | A repository file to attach every SARIF result to (see below) |
+| `--sarif-file PATH` | the `--baseline` file | A repository file to attach every SARIF result to (see below) |
 | `--markdown FILE` | | Markdown report |
 | `--active-auth` | off | Also run the [active auth checks](../README.md#active-auth-checks-on-demand) |
+| `--baseline FILE` | | Compare with a baseline file: rug pulls, new tools, wider annotations, new token scopes (see below) |
+| `--update-baseline` | | Write the server's current state to `--baseline`, accepting every change |
 | `-q`, `--quiet` | | No summary on stderr |
 
 Use `-` as a file name to write to stdout.
@@ -49,17 +51,46 @@ SSO (browser login) is not available on the command line.
 
 Checked, with the same rules as the UI: tool, resource and prompt definitions (hidden Unicode, prompt injection, exfiltration hints, hidden content, encoded blobs, authority language, secrets, credential and context requests, injection-prone parameters, duplicate tool names) and auth & transport (plain HTTP, JWT `alg`, expiry, lifetime and broad scopes). With `--active-auth`, the active auth checks as well; their findings count toward `--fail-on`, although they are not part of the score.
 
+With `--baseline`, the same comparison the UI makes against its pinned definitions: see [Baseline](#baseline).
+
 Not checked yet:
 
-- **Rug pulls, new tools and new token scopes.** The UI compares against definitions pinned in the browser; the CLI has no pins yet, and reports `rug_pull` as "not checked". A baseline file committed to the repository is planned.
 - **Returned content.** The CLI does not call tools, read resources or get prompts.
 - **Deep scan** with the Claude API.
 
 Reports carry `ruleset_version`: results can change when the rules do, so pin the mcp-tester version in CI and update it deliberately.
 
+## Baseline
+
+The UI pins each server's tool definitions in the browser and flags what changed on the next scan. In CI the pins live in a baseline file that you commit next to your code, so a change to the server's tools shows up as a failing check, and accepting it shows up as a diff in a pull request.
+
+```bash
+# Once: record the server as it is now, review the file, commit it.
+mcp-tester scan https://mcp.example.com/mcp --baseline mcp-baseline.json --update-baseline --fail-on never
+
+# In CI: compare.
+mcp-tester scan https://mcp.example.com/mcp --baseline mcp-baseline.json
+```
+
+| Finding | Severity | When |
+|---------|----------|------|
+| Rug Pull | high | A tool's description or input schema differs from the baseline. The finding says whether the change adds capabilities (delete, send, execute, …) or parameters |
+| New Tool | medium if it can delete, write, send, execute, pay or administer; low otherwise | A tool the baseline doesn't have |
+| Capability Growth | medium | Same definition, wider annotations: no longer `readOnlyHint`, now `destructiveHint`, or no longer `openWorldHint: false` |
+| Token Scope Growth | high if a new scope is broad (`admin`, `*`, …), medium otherwise | The token carries scopes the baseline doesn't list (from a JWT's `scope` / `scp`, or the scope an OAuth client-credentials token was issued with) |
+| Removed Tool | info | A tool in the baseline is no longer listed |
+
+With the default `--fail-on high`, a changed definition or a broad new scope fails the run; use `--fail-on medium` to fail on new tools too. Rules match the UI's, so the same change is flagged the same way in both.
+
+**Accepting a change.** Run with `--update-baseline`: the differences are still listed (marked "accepted into the baseline") but don't fail the run, and the file is rewritten with the current definitions. Other findings still count toward `--fail-on`, so add `--fail-on never` to record a server that has them. Accepting only says the change was expected: read the diff of the file before committing it, as you would review the definition from scratch.
+
+**The file** holds, per tool, a SHA-256 signature of the description and input schema, the description, schema and annotations, and the token's scopes (`null` when the token has none the scan can read). Keys are sorted and the file is ASCII: invisible characters, such as Unicode Tag characters used to smuggle hidden text, appear as `\u` escapes in a diff instead of disappearing. Without `--update-baseline` the file is only read; a missing file is an error (exit `2`), so a mistyped path can't silently skip the comparison.
+
+The baseline belongs to the server, not to a URL: the same file can check staging and production if they should expose the same tools.
+
 ## SARIF and GitHub code scanning
 
-Findings have logical locations (`<server URL>#tool/<name>`) because there is no source file to point at. GitHub code scanning shows results only when they have a file location, so pass `--sarif-file` with the repository file that defines or configures the server (for example `.mcp.json` or the server's source file): every result is attached to line 1 of that file. Each result also carries a `partialFingerprints` entry built from the category and target, so the same finding stays one alert across runs.
+Findings have logical locations (`<server URL>#tool/<name>`) because there is no source file to point at. GitHub code scanning shows results only when they have a file location, so every result is attached to line 1 of a repository file: the `--baseline` file by default, or the file you pass with `--sarif-file` (for example `.mcp.json` or the server's source file). Each result also carries a `partialFingerprints` entry built from the category and target, so the same finding stays one alert across runs.
 
 ## Example: GitHub Actions
 
@@ -83,8 +114,8 @@ jobs:
         run: |
           mcp-tester scan https://staging.example.com/mcp \
             --bearer-token-env MCP_TOKEN \
-            --sarif mcp.sarif --sarif-file .mcp.json \
-            --markdown mcp-report.md
+            --baseline mcp-baseline.json \
+            --sarif mcp.sarif --markdown mcp-report.md
       - if: always()
         run: cat mcp-report.md >> "$GITHUB_STEP_SUMMARY"
       - if: always()
@@ -98,4 +129,4 @@ jobs:
 
 ## The scan code lives in `scanner.py`
 
-The CLI uses `scanner.py`. The web UI still runs its own JavaScript copy of the same rules; `tests/test_scanner_parity.py` runs both on the cases in `tests/fixtures/scan_cases.json` and fails if they disagree, so a rule changed in one place must be changed in the other. The UI will move onto `scanner.py` once the remaining checks (pinning and returned content) are ported.
+The CLI uses `scanner.py`. The web UI still runs its own JavaScript copy of the same rules; `tests/test_scanner_parity.py` and `tests/test_baseline_parity.py` run both on the cases in `tests/fixtures/` and fail if they disagree, so a rule changed in one place must be changed in the other. The UI will move onto `scanner.py` once the remaining check (returned content) is ported.
