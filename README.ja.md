@@ -253,6 +253,14 @@ remote-mcp-server-tester
 - **プロトコルメッセージ** — セッション中のすべての MCP JSON-RPC 呼び出しの履歴。[docs/protocol-messages.md](docs/protocol-messages.md) を参照。
 - **レポート出力** — 機密情報をマスクし、固定の免責事項を含む Markdown / JSON / SARIF レポート。[docs/export-report.md](docs/export-report.md) を参照。
 
+### コマンドラインや CI から検査する
+
+```bash
+mcp-tester scan https://mcp.example.com/mcp --bearer-token-env MCP_TOKEN --sarif results.sarif --fail-on high
+```
+
+UI を使わずに定義の検査と Auth & Transport の検査を実行し、`--fail-on` 以上の検出があれば終了コード `1`(検査自体が実行できなければ `2`)で終わるので、CI のジョブを失敗させられます。JSON / SARIF / Markdown のレポートを出力し、認証情報は環境変数から読みます。`--active-auth` で Auth の能動検査も実行します。Rug pull の比較と返却内容の検査は、CLI ではまだ使えません。GitHub Actions の例を含め、[docs/cli.md](docs/cli.md) を参照。
+
 ---
 
 ## 公開 / デモとしてホストする場合
@@ -289,6 +297,9 @@ remote-mcp-server-tester
 ```
 mcp-tester/
 ├── main.py          # FastAPI アプリ — MCP クライアント、OAuth エンドポイント、トークンカウント
+├── scanner.py       # ヒューリスティック検査・判定・レポート(CLI が使用。UI と同じ結果になることをテストで確認)
+├── cli.py           # コマンドライン・CI 向けの `mcp-tester scan`
+├── tests/           # pytest。一致テストは UI の検査コードを Node で実行する
 ├── pyproject.toml   # プロジェクトのメタデータ
 ├── run.sh           # 起動スクリプト
 ├── docs/            # 機能の詳細ドキュメント(と GitHub Pages サイト)
@@ -320,6 +331,8 @@ mcp-tester/
 `./run.sh` はホットリロード(`uvicorn --reload`)を有効にしてサーバーを起動します — `main.py` や `static/index.html` を編集すると、即座に変更が反映されます。
 
 ホットリロードは開発時の利便性のためのものであり、配布されるパッケージの動作ではありません: `mcp-tester` / `remote-mcp-server-tester` コンソールスクリプト(`pip install remote-mcp-server-tester` でインストールされるもの)はリロード無効の状態で動作します。インストール済みの環境には監視すべきソースツリーが存在せず、有効にすると `watchfiles` が `site-packages` に対して "change detected" と延々とログを吐くだけになってしまうためです。
+
+テストは `uv run --group dev pytest`(または `pip install pytest` のあと `pytest`)で実行します。`tests/test_scanner_parity.py` には Node が必要です。UI の検査コードを実行し、`scanner.py` が同じ検出をすることを確かめるので、ルールを変えるときは両方を変えてください。
 
 ```bash
 # 別のポートで実行する

@@ -250,6 +250,14 @@ Color coding: green < 500 ms · yellow < 2 s · red ≥ 2 s. Click **▶ Timing 
 - **Protocol Messages** — history of every MCP JSON-RPC call in the session. See [docs/protocol-messages.md](docs/protocol-messages.md).
 - **Export report** — Markdown, JSON or SARIF report with secrets redacted and a fixed disclaimer. See [docs/export-report.md](docs/export-report.md).
 
+### Scan from the command line or CI
+
+```bash
+mcp-tester scan https://mcp.example.com/mcp --bearer-token-env MCP_TOKEN --sarif results.sarif --fail-on high
+```
+
+Runs the definition and auth & transport checks without the UI and exits `1` when a finding reaches `--fail-on` (`2` when the scan could not run), so a CI job can fail on it. Writes JSON, SARIF and Markdown reports; reads credentials from environment variables; `--active-auth` adds the active auth checks. Rug-pull comparison and returned content are not in the CLI yet. See [docs/cli.md](docs/cli.md), including a GitHub Actions example.
+
 ---
 
 ## Public / demo hosting
@@ -286,6 +294,9 @@ Required fields, the SSO flow, and Advanced Settings: see [docs/auth.md](docs/au
 ```
 mcp-tester/
 ├── main.py          # FastAPI app — MCP client, OAuth endpoints, token counting
+├── scanner.py       # Heuristic scan, verdict and reports (used by the CLI; parity-tested against the UI)
+├── cli.py           # `mcp-tester scan` for the command line and CI
+├── tests/           # pytest; the parity test runs the UI's scan code under Node
 ├── pyproject.toml   # Project metadata
 ├── run.sh           # Startup script
 ├── docs/            # Detailed feature docs (and the GitHub Pages site)
@@ -317,6 +328,8 @@ mcp-tester/
 `./run.sh` runs the server with hot-reload enabled (`uvicorn --reload`) — edit `main.py` or `static/index.html` and the changes take effect immediately.
 
 Hot-reload is a development convenience, not something the distributed package does: the `mcp-tester` / `remote-mcp-server-tester` console scripts (installed via `pip install remote-mcp-server-tester`) run with reload disabled, since there's no source tree to watch in an installed environment and `watchfiles` would otherwise just spam "change detected" against `site-packages`.
+
+Run the tests with `uv run --group dev pytest` (or `pip install pytest` and `pytest`). `tests/test_scanner_parity.py` needs Node: it runs the UI's scan code and checks that `scanner.py` finds the same things, so change a rule in both places.
 
 ```bash
 # Run on a different port
