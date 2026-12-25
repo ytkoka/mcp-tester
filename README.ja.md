@@ -47,7 +47,7 @@ mcp-tester        # http://localhost:8080 を開く
 | **Rug Pull 検出** | 同じサーバーへの前回接続時からツールの説明/スキーマが密かに変更されていないかを検出。行単位の diff 表示と、ピン留めされた定義を更新する前の明示的なレビュー・確認ステップ付き |
 | **Claude API による Deep scan** | Claude API によるツール定義のより深いスキャン(オプション) |
 | **Auth Inspector** | 接続後、使用された認証方式、送信されたヘッダー、デコードされたアクセストークンのクレーム(exp, iss, sub, scope)、OAuth エンドポイントを表示。SSO のアクセストークンは有効期限までキャッシュ・再利用される |
-| **レポート出力** | 判定・検査範囲・検出結果(証拠と推奨対応付き)・サーバー情報・タイミング・スコアを含むセキュリティレポートを Markdown / JSON で、検出結果を SARIF 2.1.0 でダウンロード。機密情報は自動的にマスクされ、免責事項も同梱 — 生成処理はすべてクライアント側で完結 |
+| **レポート出力** | 判定・検査範囲・検出結果(証拠と推奨対応付き)・サーバー情報・タイミング・スコアを含むセキュリティレポートを Markdown / JSON で、検出結果を SARIF 2.1.0 でダウンロード。機密情報は自動的にマスクされ、免責事項も同梱 — CLI と同じコードで生成 |
 | **Tool 検査** | 名前・説明・パラメータ内訳・入力スキーマとともに全ツールを一覧表示 |
 | **Resource 検査** | URI・名前・mimeType とともに全リソースを一覧表示。任意のリソースを読み取って内容を確認可能 |
 | **Prompt 検査** | 引数一覧とともに全プロンプトを表示。引数を入力してプロンプトメッセージをレンダリング可能 |
@@ -297,9 +297,9 @@ UI を使わずに定義の検査と Auth & Transport の検査を実行し、`-
 ```
 mcp-tester/
 ├── main.py          # FastAPI アプリ — MCP クライアント、OAuth エンドポイント、トークンカウント
-├── scanner.py       # ヒューリスティック検査・判定・レポート(CLI が使用。UI と同じ結果になることをテストで確認)
+├── scanner.py       # ヒューリスティック検査・ピン留め・判定・レポート(UI と CLI の両方が使用)
 ├── cli.py           # コマンドライン・CI 向けの `mcp-tester scan`
-├── tests/           # pytest。一致テストは UI の検査コードを Node で実行する
+├── tests/           # pytest。scanner.py の結果を、置き換え前のブラウザ版検査の結果(fixtures/browser_golden.json)と照合
 ├── pyproject.toml   # プロジェクトのメタデータ
 ├── run.sh           # 起動スクリプト
 ├── docs/            # 機能の詳細ドキュメント(と GitHub Pages サイト)
@@ -332,7 +332,7 @@ mcp-tester/
 
 ホットリロードは開発時の利便性のためのものであり、配布されるパッケージの動作ではありません: `mcp-tester` / `remote-mcp-server-tester` コンソールスクリプト(`pip install remote-mcp-server-tester` でインストールされるもの)はリロード無効の状態で動作します。インストール済みの環境には監視すべきソースツリーが存在せず、有効にすると `watchfiles` が `site-packages` に対して "change detected" と延々とログを吐くだけになってしまうためです。
 
-テストは `uv run --group dev pytest`(または `pip install pytest` のあと `pytest`)で実行します。`tests/test_scanner_parity.py` には Node が必要です。UI の検査コードを実行し、`scanner.py` が同じ検出をすることを確かめるので、ルールを変えるときは両方を変えてください。
+テストは `uv run --group dev pytest`(または `pip install pytest` のあと `pytest`)で実行します。検査はすべて `scanner.py` にあり、UI は `/api/scan` 経由で呼び出します。ルールを意図して変えたときは、影響するケースの期待結果を `tests/fixtures/browser_golden.json` で更新してください。
 
 ```bash
 # 別のポートで実行する

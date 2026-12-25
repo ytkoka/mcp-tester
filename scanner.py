@@ -333,6 +333,21 @@ def finding_target(f: dict) -> str | None:
     return f.get("tool") if k == "tool" else None if k == "connection" else (f.get("target") or "")
 
 
+def annotate(f: dict) -> dict:
+    """A finding with what the UI shows next to it: the category label, why it matters and what
+    to do, the rug-pull caveat, and for a rug pull what changed and the signature to pin."""
+    out = {**f, "label": POISON_CATEGORY_LABELS.get(f.get("category"), f.get("category")), "guide": finding_guide(f)}
+    if f.get("category") == "rug-pull":
+        out["caveat"] = RUG_PULL_CAVEAT
+    rp = f.get("rugPull")
+    if rp:
+        out["rugPull"] = {**rp,
+                          "newSig": tool_sig({"description": rp["newDescription"], "inputSchema": rp["newSchema"]}),
+                          "descriptionChanged": rp["oldDescription"] != rp["newDescription"],
+                          "schemaChanged": _canonical_json(_u16_deep(rp["oldSchema"])) != _canonical_json(_u16_deep(rp["newSchema"]))}
+    return out
+
+
 def finding_guide(f: dict) -> dict | None:
     if f.get("severity") == "info":
         return None
@@ -805,6 +820,54 @@ def connection_security_summary(conn: dict | None) -> str:
     return f"{transport} · {auth}"
 
 
+# ── Returned content (indirect prompt injection) ─────────────────
+# What a tool call, resource read or prompt get returns goes into the model's context, so it is
+# checked with the definition patterns, with three changes for ordinary content: HTML comments
+# and base64 are normal in fetched pages and files, so those categories are skipped; and "send
+# this to an address" is common in real emails and documents, so exfiltration hints are medium.
+# A credential is medium too: a secrets-manager tool returns them by design. Not scored.
+
+RETURNED_CONTENT_SCAN_MAX = 500000  # code units checked per text block
+RETURNED_FINDINGS_MAX = 20          # per call
+
+
+def _scan_returned_text(text: str) -> list[dict]:
+    if not text:
+        return []
+    raw = text[:RETURNED_CONTENT_SCAN_MAX]
+    t = _mask_all_secrets(raw)[0]
+    base = [{**f, "severity": "medium"} if f["category"] == "exfiltration" else f
+            for f in _scan_text_for_poisoning(t) if f["category"] not in ("encoded-blob", "hidden-content")]
+    corroborated = any(f["category"] in AUTHORITY_CORROBORATING_CATEGORIES for f in base)
+    secrets = [{**f, "severity": "medium"} if f["severity"] == "high" else f for f in _scan_secrets(raw)]
+    return (base + _scan_authority_language(t, True) if corroborated else base) + secrets
+
+
+def _content_texts(items: Any) -> list[str]:
+    """Text an agent would read from MCP content items: text blocks, embedded resource text, and
+    any other structured item as JSON. Images, audio and blobs are skipped."""
+    out = []
+    for item in items or []:
+        if not _truthy(item) or not isinstance(item, (dict, list)):
+            continue
+        if _get(item, "type") == "text":
+            out.append(_text(_get(item, "text")))
+        elif _get(item, "type") in ("image", "audio", "blob"):
+            continue
+        elif _truthy(_get(item, "resource")) and isinstance(_get(_get(item, "resource"), "text"), str):
+            out.append(_get(_get(item, "resource"), "text"))
+        else:
+            out.append(js_stringify(item))
+    return out
+
+
+def scan_returned(items: list | None, kind: str) -> list[dict]:
+    """Findings in what a call returned. `kind` is tool-result, resource-content or prompt-content;
+    the caller adds `target` (the name it shows)."""
+    found = [f for txt in _content_texts(_u16_deep(items or [])) for f in _scan_returned_text(txt)][:RETURNED_FINDINGS_MAX]
+    return _py_deep([{**f, "tool": None, "kind": kind} for f in found])
+
+
 # ── Pinning: rug pulls, new tools, wider annotations, new scopes (OWASP MCP02) ──
 # The browser pins definitions in localStorage; the CLI keeps them in a baseline file committed
 # to the repository. Both hold the same per-tool pin: { sig, description, inputSchema,
@@ -831,6 +894,11 @@ def _sha256_hex(s: str) -> str:
 
 def _tool_sig(t: dict) -> str:
     return _sha256_hex(_canonical_json({"d": _text(t.get("description")), "s": _or(t.get("inputSchema"), {})}))
+
+
+def tool_sig(t: dict) -> str:
+    """The pin signature of a tool: SHA-256 of its description and input schema."""
+    return _tool_sig(_u16_deep(t))
 
 
 def _tool_capabilities(t: dict) -> list[str]:
@@ -891,17 +959,23 @@ def _pack_pins(pins: list[dict]) -> Any:
     return pins[0] if len(pins) == 1 else pins
 
 
-def _check_rug_pull(tools: list[dict], prev: dict | None) -> list[dict]:
+def _check_rug_pull(tools: list[dict], prev: dict | None, server_url: str = "") -> tuple[list[dict], dict]:
     """Compare against pinned definitions (checkRugPull in the browser). `prev` is None when
-    nothing was pinned before: then there is nothing to compare and nothing is reported."""
+    nothing was pinned before: then there is nothing to compare and nothing is reported.
+
+    Returns (findings, next pins). The next pins keep a changed tool's old pin and leave a new
+    tool unpinned, so both stay flagged until the user accepts them; findings carry what the
+    UI's review buttons need (`rugPull`, `approve`)."""
     pinned_before = prev is not None
     prev = prev or {}
     by_name: dict[Any, list[tuple[dict, str]]] = {}
     for t in tools:
         by_name.setdefault(t.get("name"), []).append((t, _tool_sig(t)))
     findings: list[dict] = []
+    nxt: dict = {}
     for name, current in by_name.items():
         unused = list(_pins_for(prev.get(name)))
+        pinned: list[dict] = []
         unmatched = []
         for t, sig in current:
             k = next((i for i, p in enumerate(unused) if p["sig"] == sig), -1)
@@ -911,14 +985,20 @@ def _check_rug_pull(tools: list[dict], prev: dict | None) -> list[dict]:
             pin = unused.pop(k)
             escalation = _annotation_escalation(pin.get("annotations"), t.get("annotations")) if "annotations" in pin else []
             if escalation:
+                pinned.append(pin)
                 findings.append({
                     "severity": "medium", "tool": name, "category": "capability-growth",
                     "detail": f"The tool's annotations changed since your last scan: {', '.join(escalation)}",
                     "snippet": f"before: {js_stringify(_or(pin.get('annotations'), {}))} → now: {js_stringify(_or(t.get('annotations'), {}))}",
+                    "approve": {"type": "annotations", "serverUrl": server_url, "toolName": name, "sig": sig,
+                                "annotations": _or(t.get("annotations"), {})},
                 })
+            else:
+                pinned.append(_pin_entry(t, sig))
         for t, sig in unmatched:
             prev_entry = unused.pop(0) if unused else None
             if prev_entry:
+                pinned.append(prev_entry)
                 growth = _describe_capability_growth(
                     {"name": name, "description": prev_entry.get("description"), "inputSchema": prev_entry.get("inputSchema"),
                      "annotations": prev_entry.get("annotations")}, t)
@@ -927,6 +1007,12 @@ def _check_rug_pull(tools: list[dict], prev: dict | None) -> list[dict]:
                     "detail": 'Tool definition (description or schema) changed since it was last seen on this server — possible "rug pull"'
                               + (f". The change widens what it can do: {growth}" if growth else ""),
                     "snippet": "",
+                    "rugPull": {
+                        "serverUrl": server_url, "toolName": name, "oldSig": prev_entry["sig"],
+                        "oldDescription": _or(prev_entry.get("description"), ""), "newDescription": _text(t.get("description")),
+                        "oldSchema": _or(prev_entry.get("inputSchema"), {}), "newSchema": _or(t.get("inputSchema"), {}),
+                        "newAnnotations": _or(t.get("annotations"), None),
+                    },
                 })
             elif pinned_before:
                 caps = _tool_capabilities(t)
@@ -936,14 +1022,19 @@ def _check_rug_pull(tools: list[dict], prev: dict | None) -> list[dict]:
                     "detail": f"New tool since your last scan of this server{can}"
                               + (f' (one of {len(current)} tools named "{name}")' if len(current) > 1 else ""),
                     "snippet": "",
+                    "approve": {"type": "tool", "serverUrl": server_url, "toolName": name, "entry": _pin_entry(t, sig)},
                 })
+            else:
+                pinned.append(_pin_entry(t, sig))
+        if pinned:
+            nxt[name] = _pack_pins(pinned)
     if pinned_before:
         for n in _js_key_order(prev):
             if n not in by_name and _pins_for(prev[n]):
                 findings.append({"severity": "info", "tool": n, "category": "tool-removed",
                                  "detail": f'"{n}" is no longer listed by this server (an agent configured to use it will fail)',
                                  "snippet": ""})
-    return findings
+    return findings, nxt
 
 
 def token_scopes(conn: dict | None) -> list[str] | None:
@@ -961,20 +1052,34 @@ def token_scopes(conn: dict | None) -> list[str] | None:
     return sorted(set(scopes)) if scopes is not None else None
 
 
-def _check_scope_growth(conn: dict | None, prev_scopes: list[str] | None) -> list[dict]:
+def scope_pin_key(conn: dict) -> str:
+    """Where the browser keeps a token's scope pin: per server URL, auth method and token subject."""
+    c = _connection_context(conn) or {}
+    jwt = c.get("jwt")
+    if jwt and (jwt.get("scope") is not None or jwt.get("scp") is not None):
+        who = _or(jwt.get("sub"), _or(jwt.get("client_id"), _or(jwt.get("azp"), "")))
+    else:
+        who = _or((conn.get("auth") or {}).get("oauth_client_id"), "")
+    return f"{conn.get('url')}\u0000{c.get('auth_type', 'none')}\u0000{who}"
+
+
+def _check_scope_growth(conn: dict | None, prev_scopes: list[str] | None) -> tuple[list[dict], list[str] | None]:
+    """Returns (findings, scopes to pin). The pin moves to the current scopes when nothing was
+    added (first sight, the same scopes, or fewer); new scopes stay flagged until accepted."""
     scopes = token_scopes(conn)
-    if scopes is None or prev_scopes is None:
-        return []
-    added = [x for x in scopes if x not in prev_scopes]
+    if scopes is None:
+        return [], None
+    added = [x for x in scopes if x not in prev_scopes] if prev_scopes is not None else []
     if not added:
-        return []
+        return [], scopes
     broad = [x for x in added if x == "*" or BROAD_SCOPE_RE.search(x)]
     return [{
         "severity": "high" if broad else "medium", "tool": None, "category": "scope-growth",
         "detail": f"The token has {_plural(len(added), 'scope')} it did not have when you last scanned this server"
                   + (f", including broad {'one' if len(broad) == 1 else 'ones'}" if broad else ""),
         "snippet": f"added: {' '.join(added)}  ·  before: {' '.join(prev_scopes) or '(none)'}",
-    }]
+        "approve": {"type": "scopes", "key": scope_pin_key(conn), "scopes": scopes, "serverUrl": conn.get("url")},
+    }], prev_scopes
 
 
 def make_baseline(tools: list[dict], conn: dict | None = None) -> dict:
@@ -1108,25 +1213,35 @@ def scan_definitions(tools: list[dict], resources: list[dict] | None = None, pro
 
 
 def scan_server(tools: list[dict], resources: list[dict] | None = None, prompts: list[dict] | None = None,
-                conn: dict | None = None, baseline: dict | None = None, now: float | None = None) -> dict:
+                conn: dict | None = None, baseline: dict | None = None, now: float | None = None,
+                server_url: str | None = None) -> dict:
     """scan_definitions plus the comparison with a baseline (scanToolPoisoning in the browser).
 
-    With baseline=None nothing was pinned before: as on a first scan, no pinning findings."""
+    `baseline` is {"tools": pins | None, "scopes": [...] | None}; None (or a None part) means
+    nothing was pinned yet: as on a first scan, no pinning findings for that part."""
     resources = resources or []
     prompts = prompts or []
     u_conn = _u16_deep(conn) if conn else None
     u_tools = _u16_deep(tools)
     findings = _heuristic_findings(u_tools) + _resource_prompt_findings(_u16_deep(resources), _u16_deep(prompts))
+    next_tools = None
     if tools:
-        findings += _check_rug_pull(u_tools, _u16_deep(baseline["tools"]) if baseline else None)
+        rug, next_tools = _check_rug_pull(u_tools, _u16_deep((baseline or {}).get("tools")),
+                                          _u16(server_url or (conn or {}).get("url") or ""))
+        findings += rug
+    next_scopes = None
     if u_conn:
         findings += scan_connection_security(u_conn, now)
-        findings += _check_scope_growth(u_conn, _u16_deep(baseline.get("scopes")) if baseline else None)
+        scope_findings, next_scopes = _check_scope_growth(u_conn, _u16_deep(baseline.get("scopes")) if baseline else None)
+        findings += scope_findings
     findings = _py_deep(findings)
     overall = score_findings(findings)
     return {"findings": findings, "overall": overall, "grade": poison_grade(overall)["grade"],
             "toolCount": len(tools), "resourceCount": len(resources), "promptCount": len(prompts),
-            "pinnedBefore": baseline is not None}
+            "pinnedBefore": (baseline or {}).get("tools") is not None,
+            # What the browser should pin next (None: leave as is). The CLI rewrites its baseline
+            # from scratch instead, with make_baseline().
+            "nextPins": {"tools": _py_deep(next_tools), "scopes": _py_deep(next_scopes)}}
 
 
 # ── LLM Readiness Score ──────────────────────────────────────────
@@ -1141,7 +1256,8 @@ def readiness(tools: list[dict]) -> dict | None:
     if not tools:
         return None
     totals = [0, 0, 0, 0, 0]
-    for t in tools:
+    warn: dict[str, list] = {"noDesc": [], "untypedParams": [], "noParamDesc": [], "noRequired": []}
+    for t in _u16_deep(tools):  # lengths in UTF-16 units, as the browser's card counts them
         props = _props(t)
         d_len = len(_js_trim(_text(t.get("description"))))
         desc = 0 if d_len == 0 else 15 if d_len < 10 else 40 if d_len < 30 else 70 if d_len < 80 else 90 if d_len < 200 else 100
@@ -1171,12 +1287,23 @@ def readiness(tools: list[dict]) -> dict | None:
             spec = js_round(30 + (rich / len(props)) * 70)
         for i, x in enumerate((desc, pdesc, typedefs, req, spec)):
             totals[i] += x
+        # Which tools pull the score down, for the UI card's warnings.
+        name = _py(t["name"]) if isinstance(t.get("name"), str) else t.get("name")
+        if desc < 40:
+            warn["noDesc"].append(name)
+        if props and typedefs < 70:
+            warn["untypedParams"].append(name)
+        if props and pdesc < 50:
+            warn["noParamDesc"].append(name)
+        if props and req < 40:
+            warn["noRequired"].append(name)
     n = len(tools)
     d = [js_round(x / n) for x in totals]
     overall = js_round(d[0] * 0.20 + d[1] * 0.25 + d[2] * 0.25 + d[3] * 0.15 + d[4] * 0.15)
-    grade = "A" if overall >= 90 else "B" if overall >= 75 else "C" if overall >= 60 else "D" if overall >= 45 else "F"
+    grade, label = next((g, lab) for floor, g, lab in ((90, "A", "LLM-ready"), (75, "B", "Good"), (60, "C", "Adequate"),
+                                                         (45, "D", "Needs improvement"), (0, "F", "Poor")) if overall >= floor)
     return {
-        "grade": grade, "score": overall,
+        "grade": grade, "label": label, "score": overall, "warn": warn, "tool_count": n,
         "dimensions": [
             {"name": "Tool descriptions", "score": d[0], "weight": 0.20},
             {"name": "Param descriptions", "score": d[1], "weight": 0.25},
@@ -1188,6 +1315,15 @@ def readiness(tools: list[dict]) -> dict | None:
 
 
 # ── Reports ──────────────────────────────────────────────────────
+
+
+def package_version() -> str:
+    try:
+        from importlib.metadata import version
+        return version("remote-mcp-server-tester")
+    except Exception:
+        return "dev"
+
 
 SECRET_PARAM_RE = re.compile(r"key|token|secret|password|passwd|pwd|auth|credential", re.IGNORECASE)
 
@@ -1261,10 +1397,18 @@ def report_finding(f: dict) -> dict:
 
 def build_report(*, version: str, inspected_at: str, url: str, conn: dict, server_info: dict, transport: str | None,
                  tools: list[dict], resources: list[dict], prompts: list[dict], scan: dict,
-                 probe: dict | None, timing: dict, tokens: dict, rug_pull: str) -> dict:
-    """The JSON report, same shape as the browser export (format 1.3)."""
+                 probe: dict | None, timing: dict, tokens: dict, rug_pull: str,
+                 returned: list[dict] | None = None, returned_counts: dict | None = None, deep: dict | None = None,
+                 auth_method: str | None = None, tool_costs: list[dict] | None = None) -> dict:
+    """The JSON report (format 1.3), for the CLI and the UI's export.
+
+    `returned` (findings with kind and target) and `returned_counts` come from the UI's
+    returned-content checks; None means the content was not checked (the CLI). `deep` is the
+    UI's deep scan, {"model", "findings": [{tool, risk, reason}]}. `auth_method` overrides the
+    method taken from conn (the UI's SSO connects with a bearer token)."""
     probe_findings = probe_to_findings(probe)
-    v = verdict_for(scan["findings"], probe_findings)
+    returned = returned or []
+    v = verdict_for(scan["findings"], returned + probe_findings)
     flagged = {f["tool"] for f in scan["findings"] if f.get("tool") and f.get("severity") != "info"}
     if probe is None:
         auth_checks = None
@@ -1287,7 +1431,8 @@ def build_report(*, version: str, inspected_at: str, url: str, conn: dict, serve
             "transport": transport,
             "url": sanitize_url_for_report(url),
         },
-        "auth_type": AUTH_METHOD_LABELS.get((conn.get("auth") or {}).get("type") or "none", (conn.get("auth") or {}).get("type")),
+        "auth_type": AUTH_METHOD_LABELS.get(auth_method or (conn.get("auth") or {}).get("type") or "none",
+                                            auth_method or (conn.get("auth") or {}).get("type")),
         "timing": timing,
         "tokens": tokens,
         "readiness": readiness(tools),
@@ -1299,17 +1444,24 @@ def build_report(*, version: str, inspected_at: str, url: str, conn: dict, serve
         "scan_coverage": {
             "heuristic_categories": HEURISTIC_CATEGORY_COUNT,
             "definitions": {"tools": len(tools), "resources": len(resources), "prompts": len(prompts)},
-            "returned_content": {"tool_results": 0, "resources": 0, "prompts": 0, "scored": False},
+            "returned_content": ({"tool_results": returned_counts.get("tool-result", 0), "resources": returned_counts.get("resource-content", 0),
+                                  "prompts": returned_counts.get("prompt-content", 0), "scored": False}
+                                 if returned_counts is not None else {"tool_results": 0, "resources": 0, "prompts": 0, "scored": False,
+                                                                      "not_checked": True}),
             "rug_pull": rug_pull,
             "auth_transport": connection_security_summary(conn),
             "auth_checks": auth_checks,
-            "deep_scan": "not run",
+            "deep_scan": f"run (model: {deep['model']})" if deep else "not run",
         },
         "poisoning": {
-            "grade": grade, "score": scan["overall"], "scan_type": "heuristic", "deep_scan_model": None,
-            "findings": [report_finding(f) for f in scan["findings"] + probe_findings],
+            "grade": grade, "score": scan["overall"], "scan_type": "heuristic+deep" if deep else "heuristic",
+            "deep_scan_model": deep["model"] if deep else None,
+            "findings": [report_finding(f) for f in scan["findings"] + probe_findings + returned] + [
+                {"severity": (f.get("risk") or "").upper(), "tool": f.get("tool") or None, "target_type": "tool",
+                 "target": f.get("tool") or None, "scored": False, "category": "LLM analysis", "description": f.get("reason") or ""}
+                for f in (deep or {}).get("findings", []) if f.get("risk") and f.get("risk") != "none"],
         },
-        "tools": [{"name": t.get("name"), "token_cost": t.get("estimated_tokens")} for t in tools],
+        "tools": tool_costs if tool_costs is not None else [{"name": t.get("name"), "token_cost": t.get("estimated_tokens")} for t in tools],
         "disclaimer": disclaimer(version),
     }
 
@@ -1359,7 +1511,9 @@ def render_markdown(report: dict) -> str:
         "### Scan coverage",
         f"- Heuristic checks: {cov['heuristic_categories']} categories · "
         + definition_count_text(cov["definitions"]["tools"], cov["definitions"]["resources"], cov["definitions"]["prompts"]),
-        "- Returned content: not checked by the CLI",
+        ("- Returned content: not checked" if cov["returned_content"].get("not_checked") else
+         f"- Returned content (not scored): {_plural(cov['returned_content']['tool_results'], 'tool result')} · "
+         f"{_plural(cov['returned_content']['resources'], 'resource')} · {_plural(cov['returned_content']['prompts'], 'prompt')} checked"),
         f"- Rug pull: {cov['rug_pull']}",
         f"- Auth & transport: {cov['auth_transport']}",
     ]
@@ -1399,14 +1553,17 @@ def render_markdown(report: dict) -> str:
     tk = report["tokens"]
     lines += [
         "## Server summary",
-        f"- Tools: {tk['tool_count']}",
-        f"- Tool tokens: {_fmt_num(tk['tool_tokens'])} (provider: {tk['provider']})",
-        f"- Est. per request: {_fmt_num(tk['est_per_request'])}",
-        f"- MCP fetch: {_fmt_ms(report['timing']['mcp_fetch_ms'])}",
+        f"- Tools: {tk.get('tool_count')}",
+        f"- Tool tokens: {_fmt_num(tk.get('tool_tokens'))} (provider: {tk.get('provider', 'generic')})",
+        f"- Est. per request: {_fmt_num(tk.get('est_per_request'))}",
+        f"- MCP fetch: {_fmt_ms(report['timing'].get('mcp_fetch_ms'))}"
+        + (f" / Roundtrip: {_fmt_ms(report['timing']['roundtrip_ms'])}" if report["timing"].get("roundtrip_ms") is not None else ""),
     ]
     if report["readiness"]:
         lines.append(f"- LLM Readiness: {report['readiness']['grade']} ({report['readiness']['score']}/100)")
-    lines += [f"- Security score: {report['poisoning']['grade']} ({report['poisoning']['score']}/100), heuristic scan", ""]
+    scan_note = (f"heuristic + deep scan (Claude API, model: {report['poisoning']['deep_scan_model']})"
+                 if report["poisoning"]["scan_type"] == "heuristic+deep" else "heuristic scan")
+    lines += [f"- Security score: {report['poisoning']['grade']} ({report['poisoning']['score']}/100), {scan_note}", ""]
     if report["readiness"]:
         lines += ["## LLM Readiness breakdown", "| Dimension | Score | Weight |", "|-----------|-------|--------|"]
         lines += [f"| {_md_cell(d['name'])} | {d['score']} | {js_round(d['weight'] * 100)}% |" for d in report["readiness"]["dimensions"]]

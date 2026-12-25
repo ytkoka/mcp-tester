@@ -25,14 +25,6 @@ class ScanError(Exception):
     """The scan could not run (exit code 2)."""
 
 
-def _version() -> str:
-    try:
-        from importlib.metadata import version
-        return version("remote-mcp-server-tester")
-    except Exception:
-        return "dev"
-
-
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="mcp-tester scan",
@@ -180,7 +172,7 @@ async def run_scan(args: argparse.Namespace, baseline: dict | None = None) -> tu
 
     ts = data["token_summary"]
     report = scanner.build_report(
-        version=_version(),
+        version=scanner.package_version(),
         inspected_at=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
         url=args.url, conn=conn, server_info=data.get("server_info") or {}, transport=data.get("transport_used"),
         tools=tools, resources=resources, prompts=prompts, scan=scan, probe=probe,
