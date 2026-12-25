@@ -24,6 +24,13 @@ dependencies = [
 [project.optional-dependencies]
 openai = ["tiktoken>=0.7.0"]
 
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
 [project.urls]
 Homepage = "https://github.com/ytkoka/mcp-tester"
 Repository = "https://github.com/ytkoka/mcp-tester"
@@ -33,7 +40,7 @@ remote-mcp-server-tester = "main:run"
 mcp-tester = "main:run"
 
 [tool.hatch.build.targets.wheel]
-include = ["main.py", "static/**"]
+include = ["main.py", "scanner.py", "cli.py", "static/**"]
 
 [build-system]
 requires = ["hatchling"]
