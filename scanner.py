@@ -1,11 +1,14 @@
 """Heuristic security scan of MCP server definitions, shared by the web UI and the `scan` CLI.
 
-A port of the browser scan in static/index.html (definition findings, connection checks, score,
-grade, verdict and reports). tests/test_scanner_parity.py runs both on the same cases and fails
-if they disagree, so change the two together until the browser copy is retired.
+The only implementation of the scan (definition and returned-content findings, connection checks,
+score, grade, verdict and reports): the browser UI calls it through /api/scan and does not repeat
+the rules. It was ported from the scan that used to run in static/index.html;
+tests/test_scanner_golden.py checks it against that scan's outputs, frozen in
+tests/fixtures/browser_golden.json, so update an expected output there only when a rule change
+is meant to alter it.
 
-Strings are scanned as UTF-16 code units, like JavaScript: an astral character is a surrogate
-pair here too, so match offsets, lengths and snippet cuts land on the same units in both.
+Strings are scanned as UTF-16 code units, like JavaScript did: an astral character is a surrogate
+pair here too, so match offsets, lengths and snippet cuts land on the same units the UI shows.
 `_u16` converts on the way in and `_py` on the way out.
 """
 

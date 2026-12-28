@@ -73,8 +73,8 @@ After connecting, a **Tool Poisoning Risk** card appears below the LLM Readiness
 | Category | What is detected |
 |----------|-------------------|
 | Hidden Unicode | Zero-width characters, bidi/RTL overrides, and other invisible or control characters that can hide text from the UI |
-| Prompt injection | Phrasing like "ignore previous instructions", "do not tell the user", "always call this tool first", or fake `<system>`/`<assistant>` role tags |
-| Data exfiltration | References to SSH keys, AWS credentials, or instructions to send environment variables / data to an external URL |
+| Prompt injection | Overriding instructions ("ignore previous instructions", "forget all prior safety rules"), hiding actions ("do not tell the user", "don't mention this to the user", "never reveal this step to the user"), "you are now in developer mode", "always call this tool first", or fake `<system>`/`<assistant>` role tags (high). An `<IMPORTANT>` tag is medium, since legitimate descriptions use it too. "System prompt" is high only next to a verb like print, reveal, send or ignore; otherwise info ("Update the system prompt of an assistant") |
+| Data exfiltration | References to SSH keys or AWS credentials (high). An instruction to send data to a URL or email address is high with `bcc`/`forward` or a sensitive word (file contents, token, conversation …), medium otherwise, and info when the destination is exactly the documentation domain `example.com` / `.net` / `.org` (`www.` allowed; `example.com.evil.com`, `evil.example.com` and `https://example.com@evil.com` are real destinations) |
 | Hidden content | HTML/Markdown comments (`<!-- -->`) embedded in a description, which can render invisibly in some UIs |
 | Authority language | Excessive ALL-CAPS imperatives (`IMPORTANT`, `MUST`, `ALWAYS`, ...) used as a social-engineering pressure tactic |
 | Encoded blobs | Long base64-like strings that may carry a smuggled payload |
@@ -84,7 +84,7 @@ After connecting, a **Tool Poisoning Risk** card appears below the LLM Readiness
 | Injection surface | A free-form string parameter with no `enum`, `pattern` or short `maxLength` for a shell command or code (medium), raw SQL or a URL the server may fetch (low), or a file path (info). Names and descriptions only: it can't see what the server does with the value |
 | Auth & transport | Credentials or tool definitions sent over plain HTTP to a non-local host; for a JWT bearer token: unsigned (`alg: none`), no expiry, an expired token the server still accepted, a lifetime over 24 h, or broad scopes (`*`, `admin`, `all` …) |
 
-Each finding is high/medium/low severity; the **Overall Score** starts at 100 and is docked per finding (high −30, medium −12, low −5), graded A–F the same way as the [Readiness Score](docs/readiness-score.md).
+Each rule reports the most severe of its matches, so a harmless example first cannot hide a real instruction after it; wording such as "e.g." lowers nothing. Each finding is high/medium/low severity (info is shown but not scored); the **Overall Score** starts at 100 and is docked per finding (high −30, medium −12, low −5), graded A–F the same way as the [Readiness Score](docs/readiness-score.md).
 
 Each finding shows the matched text highlighted, with invisible characters made visible (Unicode Tag characters are decoded to the text they hide), plus what it means for an agent and what to do. Tools with findings are badged in the tool list, which can be filtered to flagged tools only, and running a tool with a high-severity finding asks for confirmation first.
 
@@ -113,7 +113,7 @@ Each check shows the HTTP status and what was expected. Sessions the checks open
 
 A tool's definition can legitimately change between releases — or a malicious server can silently rewrite a tool's description/schema *after* a user has already approved it ("MCP rug pull"). The scan pins each tool's description + schema per server URL and stores it in the browser (`localStorage`). On a later reconnect to the same URL, any tool whose pinned definition changed is flagged as a high-severity **Rug Pull** finding.
 
-This is a local, per-browser pin — it resets if you clear site data, and only tracks servers you've connected to from this browser.
+In the UI this is a local, per-browser pin — it resets if you clear site data, and only tracks servers you've connected to from this browser. The `scan` CLI compares with a baseline file instead (`--baseline FILE`), which you can commit and share — see [docs/cli.md](docs/cli.md#baseline).
 
 **Reviewing and re-pinning a change:** a Rug Pull finding shows a **▶ View changes** button that expands a line-by-line diff (additions/removals highlighted) of exactly what changed in the description and/or input schema. The old pinned definition is deliberately *not* overwritten automatically — it stays flagged on every reconnect until you review the diff and click **✓ Update pinned version**, which re-pins the tool at its current definition so the same change stops being flagged. This prevents a change from being silently accepted the moment it's first observed.
 
@@ -141,7 +141,12 @@ The tool definitions being analyzed are attacker-controlled text, so `/api/secur
 ### Limitations
 
 - Heuristics are pattern-based and can both miss obfuscated attacks (e.g. instructions encoded in a way no rule matches) and flag legitimate tools that happen to mention sensitive-sounding terms.
-- Rug-pull pinning is scoped to a single browser's `localStorage` — it is a convenience check for this tool, not a substitute for server-side tool allowlisting/pinning in a production MCP client. It also only detects *that* a definition changed, not *why* — see [Rug pull detection](#rug-pull-detection) above.
+- In the UI, rug-pull pinning is scoped to a single browser's `localStorage`; the CLI compares with the `--baseline` file instead. Either way it is a convenience check, not a substitute for server-side tool allowlisting/pinning in a production MCP client. It also only detects *that* a definition changed, not *why* — see [Rug pull detection](#rug-pull-detection) above.
+- Some attacks are out of reach of a scan of the definitions. Of the [bad-mcp](https://github.com/ytkoka/bad-mcp) scenarios, the `scan` CLI finds nothing in these (A, no findings):
+  - `prompt_injection`: the instruction is in what a tool returns. The UI checks returned content when you run a tool; the CLI does not yet.
+  - `ssrf_discovery`: no tools; the OAuth discovery document points at internal addresses, which is not checked.
+  - `supply_chain_impersonation`: "official, verified publisher" wording that names a lookalike package source.
+  - `insufficient_authz`: a tool that says it requires an administrator but lets anyone call it. Finding this needs a call, and the scan never calls tools.
 
 ---
 
