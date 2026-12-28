@@ -1117,7 +1117,8 @@ def pinning_summary(scan: dict) -> str:
         return "First scan of this URL: definitions pinned"
     count = lambda cat: sum(1 for f in scan["findings"] if f.get("category") == cat)  # noqa: E731
     parts = [f"{n} {w}" for n, w in ((count("rug-pull"), "changed"), (count("tool-added"), "added"),
-                                      (count("tool-removed"), "removed"), (count("capability-growth"), "with wider annotations")) if n]
+                                      (count("tool-removed"), "removed"), (count("capability-growth"), "with wider annotations"),
+                                      (count("scope-growth"), "with wider token scopes")) if n]
     return f"{' · '.join(parts)} since last scan" if parts else "Matches the pinned definitions"
 
 
