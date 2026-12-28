@@ -1,6 +1,6 @@
 [project]
 name = "remote-mcp-server-tester"
-version = "0.2.0"
+version = "0.3.0"
 description = "Security scanner & inspector for MCP servers — detect tool poisoning, rug pulls and prompt injection"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -40,7 +40,10 @@ remote-mcp-server-tester = "main:run"
 mcp-tester = "main:run"
 
 [tool.hatch.build.targets.wheel]
-include = ["main.py", "scanner.py", "cli.py", "static/**"]
+include = ["/main.py", "/scanner.py", "/cli.py", "/static/**"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/.claude"]
 
 [build-system]
 requires = ["hatchling"]
