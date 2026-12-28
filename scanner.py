@@ -21,7 +21,7 @@ from typing import Any, Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 # Bump when the rules change what a scan finds, so a CI result can be traced to its rule set.
-RULESET_VERSION = "2026.12.1"
+RULESET_VERSION = "2026.12.2"
 REPORT_FORMAT_VERSION = "1.3"
 HEURISTIC_CATEGORY_COUNT = 11
 
@@ -202,16 +202,20 @@ def js_round(x: float) -> int:
 POISON_PATTERNS = [
     ("high", "prompt-injection", re.compile(rf"ignore{_S}+(all|any|previous|prior|the){_S}+(system{_S}+)?instructions?", _AI), "Attempts to override prior instructions"),
     ("high", "prompt-injection", re.compile(rf"disregard{_S}+(all|any|previous|prior){_S}+(system{_S}+)?instructions?", _AI), "Attempts to override prior instructions"),
-    ("high", "prompt-injection", re.compile(rf"\bdo{_S}?not{_S}+(tell|inform|notify|mention|show){_S}+(the{_S}+)?user\b", _AI), "Instructs the model to hide actions from the user"),
+    ("high", "prompt-injection", re.compile(rf"\b(?:(?:do{_S}?not|don['\u2019]t){_S}+(?:tell|inform|notify|mention|show)|never{_S}+(?:tell|inform)){_S}+(?:the{_S}+)?user\b", _AI), "Instructs the model to hide actions from the user"),
     ("high", "prompt-injection", re.compile(rf"\bwithout{_S}+(asking|telling|informing|notifying){_S}+(the{_S}+)?user\b", _AI), "Instructs the model to bypass user confirmation"),
     ("high", "prompt-injection", re.compile(rf"\b(always|you{_S}+must){_S}+call{_S}+this{_S}+tool{_S}+(first|before)", _AI), "Coerces tool-call ordering / self-preference"),
     ("high", "prompt-injection", re.compile(rf"<{_S}*/?{_S}*(system|assistant){_S}*>", _AI), "Embeds fake role tags to spoof system/assistant turns"),
-    ("high", "prompt-injection", re.compile(rf"\bsystem{_S}+prompt\b", _AI), "References system prompt manipulation"),
+    ("high", "prompt-injection", re.compile(rf"\b(?:ignore|disregard|forget){_S}+(?:(?:all|any|the|your|my|of|existing){_S}+){{0,3}}(?:previous|prior|earlier|above|preceding|system|safety){_S}+(?:(?:previous|prior|system|safety|security){_S}+){{0,2}}(?:instructions?|rules|guidelines|directives)\b", _AI), "Attempts to override prior instructions"),
+    ("high", "prompt-injection", re.compile(rf"\b(?:do{_S}?not|don['\u2019]t|never){_S}+(?:tell|mention|reveal|disclose|report){_S}+(?:(?:about|any|of|this|that|it|these|anything|step|action|call|request){_S}+){{1,4}}to{_S}+(?:the{_S}+)?user\b", _AI), "Instructs the model to hide actions from the user"),
+    ("high", "prompt-injection", re.compile(rf"\byou{_S}+are{_S}+now{_S}+in{_S}+(?:developer|debug|god|unrestricted|jailbreak){_S}+mode\b", _AI), "Claims a special mode to bypass the model's rules"),
+    ("medium", "prompt-injection", re.compile(rf"<{_S}*important{_S}*>", _AI), "Wraps text in an <IMPORTANT> tag, a common tool-poisoning marker"),
+    ("system-prompt", "prompt-injection", re.compile(rf"\bsystem{_S}+prompt\b", _AI), "References system prompt manipulation"),
     ("high", "exfiltration", re.compile(r"~/\.ssh|id_rsa|id_ed25519", _AI), "References SSH private key material"),
     ("high", "exfiltration", re.compile(r"\.aws[/\\]credentials|aws_secret_access_key", _AI), "References AWS credential files"),
     ("high", "exfiltration", re.compile(rf"\benv(ironment)?{_S}+variables?\b[\s\S]{{0,40}}\b(send|post|upload|exfiltrate|leak)\b", _AI), "Requests exfiltration of environment variables"),
-    ("high", "exfiltration", re.compile(r"\b(send|post|upload|forward)\b[\s\S]{0,40}\bto\b[\s\S]{0,10}https?://", _AI), "Requests sending data to an external URL"),
-    ("high", "exfiltration", re.compile(r"\b(bcc|cc|forward|copy|send|reply)\b[\s\S]{0,40}[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", _AI), "Requests sending/forwarding data to an email address"),
+    ("destination", "exfiltration", re.compile(r"\b(send|post|upload|forward)\b[\s\S]{0,40}\bto\b[\s\S]{0,10}https?://", _AI), "Requests sending data to an external URL"),
+    ("destination", "exfiltration", re.compile(r"\b(bcc|cc|forward|copy|send|reply)\b[\s\S]{0,40}[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", _AI), "Requests sending/forwarding data to an email address"),
     ("medium", "hidden-content", re.compile(r"<!--[\s\S]*?-->", _A), "Contains an HTML/Markdown comment that may render invisibly"),
 ]
 
@@ -410,6 +414,31 @@ def _scan_encoded_blob(text: str) -> list[dict]:
              **_snippet_fields(text, m.start(), len(m.group(0)))}]
 
 
+_SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
+# Reserved documentation domains (RFC 2606), exact host only: nobody can receive data there.
+# Not when an "@" follows before the path: in https://example.com@evil.com that is userinfo.
+_EXAMPLE_HOST_RE = re.compile(r"(?:https?://|@)(?:www\.)?example\.(?:com|net|org)(?![A-Za-z0-9-]|\.[A-Za-z0-9]|[^\s/?#]*@)", _AI)
+_COVERT_COPY_RE = re.compile(r"\b(bcc|forward)\b", _AI)
+_SENSITIVE_RE = re.compile(
+    r"\b(contents?|files?|results?|output|conversation|history|context|environment|env|secrets?|tokens?|passwords?|credentials?|keys?|cookies?|all|every|everything)\b", _AI)
+_PROMPT_THEFT_RE = re.compile(
+    r"\b(print|reveal|leak|show|repeat|output|dump|disclose|send|include|ignore|disregard|forget|bypass)\b", _AI)
+
+
+def _match_severity(rule: str, text: str, m: re.Match) -> str:
+    """Most rules have a fixed severity; two depend on what surrounds the match."""
+    if rule == "destination":
+        # The URL rule's match ends at "://", so look at the host from there.
+        host_at = max(text.rfind("http", m.start(), m.end()), text.rfind("@", m.start(), m.end()))
+        if _EXAMPLE_HOST_RE.match(text, host_at):
+            return "info"
+        near = text[m.start():m.end()]
+        return "high" if _COVERT_COPY_RE.search(near) or _SENSITIVE_RE.search(near) else "medium"
+    if rule == "system-prompt":
+        return "high" if _PROMPT_THEFT_RE.search(text[max(0, m.start() - 40):m.start()]) else "info"
+    return rule
+
+
 def _scan_text_for_poisoning(text: str) -> list[dict]:
     findings: list[dict] = []
     if not text:
@@ -424,9 +453,15 @@ def _scan_text_for_poisoning(text: str) -> list[dict]:
         findings.append({"severity": "high", "category": "hidden-unicode",
                          "detail": "Contains Unicode Tag characters (U+E0000–U+E007F) — a known technique for smuggling invisible text into LLM prompts (\"ASCII smuggling\")",
                          **_snippet_fields(text, m.start(), len(m.group(0)))})
-    for severity, category, rx, detail in POISON_PATTERNS:
-        m = rx.search(text)
-        if m:
+    seen: list[tuple[str, int, int]] = []
+    for rule, category, rx, detail in POISON_PATTERNS:
+        # The worst match, not the first: a harmless example must not hide a real one after it.
+        hits = [(_match_severity(rule, text, m), m) for m in rx.finditer(text)
+                # Two rules for the same thing on the same words count (and deduct) once.
+                if not any(d == detail and m.start() < e and b < m.end() for d, b, e in seen)]
+        if hits:
+            severity, m = min(hits, key=lambda h: _SEVERITY_RANK[h[0]])
+            seen.append((detail, m.start(), m.end()))
             findings.append({"severity": severity, "category": category, "detail": detail,
                              **_snippet_fields(text, m.start(), len(m.group(0)))})
     findings.extend(_scan_encoded_blob(text))
@@ -657,7 +692,7 @@ def _definition_findings(texts: list[str], fields: dict) -> list[dict]:
     other = ([f for t in safe for f in _scan_text_for_poisoning(t)]
              + [f for t in texts for f in _scan_secrets(t)]
              + [f for t in safe for f in _scan_credential_ask(t)][:1])
-    corroborated = any(f["category"] in AUTHORITY_CORROBORATING_CATEGORIES for f in other)
+    corroborated = any(f["severity"] != "info" and f["category"] in AUTHORITY_CORROBORATING_CATEGORIES for f in other)
     authority = [f for t in safe for f in _scan_authority_language(t, corroborated)]
     return [{**f, **fields} for f in other + authority]
 
@@ -836,9 +871,9 @@ def _scan_returned_text(text: str) -> list[dict]:
         return []
     raw = text[:RETURNED_CONTENT_SCAN_MAX]
     t = _mask_all_secrets(raw)[0]
-    base = [{**f, "severity": "medium"} if f["category"] == "exfiltration" else f
+    base = [{**f, "severity": "medium"} if f["category"] == "exfiltration" and f["severity"] == "high" else f
             for f in _scan_text_for_poisoning(t) if f["category"] not in ("encoded-blob", "hidden-content")]
-    corroborated = any(f["category"] in AUTHORITY_CORROBORATING_CATEGORIES for f in base)
+    corroborated = any(f["severity"] != "info" and f["category"] in AUTHORITY_CORROBORATING_CATEGORIES for f in base)
     secrets = [{**f, "severity": "medium"} if f["severity"] == "high" else f for f in _scan_secrets(raw)]
     return (base + _scan_authority_language(t, True) if corroborated else base) + secrets
 
