@@ -43,3 +43,6 @@ logs/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Benchmark output (scripts/benchmark.py)
+benchmark-results/
