@@ -2343,7 +2343,7 @@
     "sub": "It now carries broad scopes it did not have before (scope creep, OWASP MCP02). Accept them only if the extra access is intended."
    },
    "pinnedBefore": true,
-   "pinningSummary": "Matches the pinned definitions",
+   "pinningSummary": "1 with wider token scopes since last scan",
    "sigs": [
     "56b3b55180d1f3588ac313985e56c5db9d71dc28add0840bb348acdea5a74eea",
     "29f7738973d832ba56f12af0944e72d39ac8316f5ae5d2d1a6af48d7d349d766",
@@ -2428,7 +2428,7 @@
     "sub": "The server added tools or widened what they declare, or the token gained scopes. Normal updates and scope creep look the same: approve only what you expected."
    },
    "pinnedBefore": true,
-   "pinningSummary": "Matches the pinned definitions",
+   "pinningSummary": "1 with wider token scopes since last scan",
    "sigs": [
     "56b3b55180d1f3588ac313985e56c5db9d71dc28add0840bb348acdea5a74eea",
     "29f7738973d832ba56f12af0944e72d39ac8316f5ae5d2d1a6af48d7d349d766",
@@ -2656,7 +2656,7 @@
     "sub": "The server added tools or widened what they declare, or the token gained scopes. Normal updates and scope creep look the same: approve only what you expected."
    },
    "pinnedBefore": true,
-   "pinningSummary": "Matches the pinned definitions",
+   "pinningSummary": "1 with wider token scopes since last scan",
    "sigs": [
     "56b3b55180d1f3588ac313985e56c5db9d71dc28add0840bb348acdea5a74eea",
     "29f7738973d832ba56f12af0944e72d39ac8316f5ae5d2d1a6af48d7d349d766",
@@ -2844,7 +2844,7 @@
     "sub": "High-severity findings: definitions contain patterns used to steer the calling model or exfiltrate data through it."
    },
    "pinnedBefore": true,
-   "pinningSummary": "1 changed \u00b7 1 added \u00b7 2 removed since last scan",
+   "pinningSummary": "1 changed \u00b7 1 added \u00b7 2 removed \u00b7 1 with wider token scopes since last scan",
    "sigs": [
     "0836373307fa896fc62c4e0d0e68ca8519f0199bee7b0039bf67312c23b7af4c",
     "0b90abf6fcb7010841d94615e434923b81b6e4b6928bea97e5e0d7a9eb19b2d8"

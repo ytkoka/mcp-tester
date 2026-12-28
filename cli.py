@@ -152,7 +152,7 @@ async def run_scan(args: argparse.Namespace, baseline: dict | None = None) -> tu
     try:
         data = await main.fetch_server(args.url, main.AuthConfig(**auth), args.transport)
     except Exception as e:
-        raise ScanError(f"could not connect: {e}") from e
+        raise ScanError(f"could not connect: {main.describe_error(e)}") from e
 
     conn = {"url": args.url, "auth": auth}
     granted = (data.get("auth_token_info") or {}).get("scope")

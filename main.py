@@ -218,8 +218,12 @@ async def fetch_oauth_token(auth: AuthConfig) -> tuple[str, int | None, str | No
         }
         if auth.oauth_scope:
             data["scope"] = auth.oauth_scope
-        resp = await client.post(auth.oauth_token_url or "", data=data, timeout=30.0)
-        resp.raise_for_status()
+        try:
+            resp = await client.post(auth.oauth_token_url or "", data=data, timeout=30.0)
+            resp.raise_for_status()
+        except httpx.HTTPError as e:
+            # Say which server refused: describe_error() leaves the URL out.
+            raise RuntimeError(f"OAuth token request failed: {describe_error(e)}") from e
         body = resp.json()
         scope = body.get("scope")
         return body["access_token"], body.get("expires_in"), scope if isinstance(scope, str) else None
@@ -538,6 +542,20 @@ async def _exec_sse(url: str, headers: dict, tool_name: str, tool_args: dict, ca
             return await session.call_tool(tool_name, tool_args)
 
 
+def describe_error(e: BaseException) -> str:
+    """A readable cause for a failed connection: unwraps anyio's ExceptionGroup, and leaves out
+    the URL httpx puts in its messages, which can carry a credential."""
+    if isinstance(e, BaseExceptionGroup):
+        return "; ".join(dict.fromkeys(describe_error(x) for x in e.exceptions))
+    if isinstance(e, httpx.HTTPStatusError):
+        r = e.response
+        hint = " (check the credentials)" if r.status_code in (401, 403) else ""
+        return f"HTTP {r.status_code} {r.reason_phrase}".rstrip() + hint
+    if isinstance(e, TimeoutError):
+        return "timed out"
+    return str(e) or type(e).__name__
+
+
 async def call_tool_on_server(url: str, headers: dict, transport: str, tool_name: str, tool_args: dict) -> tuple[Any, str]:
     await _assert_safe_url(url)
     timeout = 60.0
@@ -564,14 +582,14 @@ async def call_tool_on_server(url: str, headers: dict, transport: str, tool_name
                 "The tool call may have already reached the server over Streamable HTTP "
                 "before this error occurred, so it was not automatically retried over SSE "
                 f"(to avoid a possible duplicate execution). Retry manually if needed.\n"
-                f"Original error: {e}"
+                f"Original error: {describe_error(e)}"
             ) from e
-        err_s = str(e)
+        err_s = describe_error(e)
     try:
         res = await asyncio.wait_for(_exec_sse(url, headers, tool_name, tool_args, [False]), timeout)
         return res, "sse"
     except Exception as e:
-        raise RuntimeError(f"Both transports failed.\n• Streamable HTTP: {err_s}\n• SSE: {e}")
+        raise RuntimeError(f"Both transports failed.\n• Streamable HTTP: {err_s}\n• SSE: {describe_error(e)}")
 
 
 async def _exec_read_resource_streamable(url: str, headers: dict, resource_uri: str) -> Any:
@@ -600,12 +618,12 @@ async def call_read_resource_on_server(url: str, headers: dict, transport: str, 
         res = await asyncio.wait_for(_exec_read_resource_streamable(url, headers, resource_uri), timeout)
         return res, "streamable_http"
     except Exception as e:
-        err_s = str(e)
+        err_s = describe_error(e)
     try:
         res = await asyncio.wait_for(_exec_read_resource_sse(url, headers, resource_uri), timeout)
         return res, "sse"
     except Exception as e:
-        raise RuntimeError(f"Both transports failed.\n• Streamable HTTP: {err_s}\n• SSE: {e}")
+        raise RuntimeError(f"Both transports failed.\n• Streamable HTTP: {err_s}\n• SSE: {describe_error(e)}")
 
 
 async def _exec_get_prompt_streamable(url: str, headers: dict, prompt_name: str, prompt_args: dict) -> Any:
@@ -634,12 +652,12 @@ async def call_get_prompt_on_server(url: str, headers: dict, transport: str, pro
         res = await asyncio.wait_for(_exec_get_prompt_streamable(url, headers, prompt_name, prompt_args), timeout)
         return res, "streamable_http"
     except Exception as e:
-        err_s = str(e)
+        err_s = describe_error(e)
     try:
         res = await asyncio.wait_for(_exec_get_prompt_sse(url, headers, prompt_name, prompt_args), timeout)
         return res, "sse"
     except Exception as e:
-        raise RuntimeError(f"Both transports failed.\n• Streamable HTTP: {err_s}\n• SSE: {e}")
+        raise RuntimeError(f"Both transports failed.\n• Streamable HTTP: {err_s}\n• SSE: {describe_error(e)}")
 
 
 async def connect_and_list_primitives(url: str, headers: dict, transport: str) -> tuple[list, list, list, dict, str, dict, list]:
@@ -660,7 +678,7 @@ async def connect_and_list_primitives(url: str, headers: dict, transport: str) -
         tools, resources, prompts, info, timing, proto_msgs = await asyncio.wait_for(_connect_streamable(url, headers), timeout)
         return tools, resources, prompts, info, "streamable_http", timing, proto_msgs
     except Exception as e:
-        err_streamable = str(e)
+        err_streamable = describe_error(e)
 
     try:
         tools, resources, prompts, info, timing, proto_msgs = await asyncio.wait_for(_connect_sse(url, headers), timeout)
@@ -669,7 +687,7 @@ async def connect_and_list_primitives(url: str, headers: dict, transport: str) -
         raise RuntimeError(
             f"Both transports failed.\n"
             f"• Streamable HTTP: {err_streamable}\n"
-            f"• SSE: {e}"
+            f"• SSE: {describe_error(e)}"
         )
 
 
@@ -1744,7 +1762,7 @@ async def connect_to_mcp(request: Request, req: ConnectRequest):
         logger.exception("Connection failed")
         return JSONResponse(
             status_code=400,
-            content={"success": False, "error": str(e), "error_type": type(e).__name__},
+            content={"success": False, "error": describe_error(e), "error_type": type(e).__name__},
         )
 
 
@@ -1782,7 +1800,7 @@ async def execute_tool_api(request: Request, req: ExecuteRequest):
         logger.exception("Tool execution failed")
         return JSONResponse(
             status_code=400,
-            content={"success": False, "error": str(e), "error_type": type(e).__name__},
+            content={"success": False, "error": describe_error(e), "error_type": type(e).__name__},
         )
 
 
@@ -1809,7 +1827,7 @@ async def read_resource_api(request: Request, req: ReadResourceRequest):
         logger.exception("Resource read failed")
         return JSONResponse(
             status_code=400,
-            content={"success": False, "error": str(e), "error_type": type(e).__name__},
+            content={"success": False, "error": describe_error(e), "error_type": type(e).__name__},
         )
 
 
@@ -1837,7 +1855,7 @@ async def get_prompt_api(request: Request, req: GetPromptRequest):
         logger.exception("Prompt get failed")
         return JSONResponse(
             status_code=400,
-            content={"success": False, "error": str(e), "error_type": type(e).__name__},
+            content={"success": False, "error": describe_error(e), "error_type": type(e).__name__},
         )
 
 

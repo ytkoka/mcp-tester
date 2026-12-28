@@ -257,3 +257,4 @@ def test_oauth_granted_scope_growth(monkeypatch, tmp_path):
     err = io.StringIO()
     assert cli.main(args, stdout=io.StringIO(), stderr=err) == 1
     assert "Token Scope Growth" in err.getvalue()
+    assert "Baseline: 1 with wider token scopes since the baseline" in err.getvalue()
